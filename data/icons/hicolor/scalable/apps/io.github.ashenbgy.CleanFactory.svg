@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a9af0"/>
+      <stop offset="1" stop-color="#1f62c4"/>
+    </linearGradient>
+    <linearGradient id="free" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#57e389"/>
+      <stop offset="1" stop-color="#26a269"/>
+    </linearGradient>
+  </defs>
+  <!-- base with a little depth, GNOME style -->
+  <rect x="10" y="14" width="108" height="106" rx="24" fill="#16488f"/>
+  <rect x="10" y="10" width="108" height="104" rx="24" fill="url(#face)"/>
+  <!-- disk ring: track, used, freed -->
+  <circle cx="64" cy="60" r="30" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="12"/>
+  <path d="M64 30 A30 30 0 1 1 53.74 88.19" fill="none" stroke="#ffffff" stroke-width="12" stroke-linecap="round"/>
+  <path d="M53.74 88.19 A30 30 0 0 1 34.46 54.79" fill="none" stroke="url(#free)" stroke-width="12" stroke-linecap="round"/>
+  <!-- sparkles -->
+  <path d="M99 16 Q101 27 112 29 Q101 31 99 42 Q97 31 86 29 Q97 27 99 16 Z" fill="#ffffff"/>
+  <path d="M100 86 Q101 92 107 93 Q101 94 100 100 Q99 94 93 93 Q99 92 100 86 Z" fill="#ffffff" fill-opacity="0.85"/>
+</svg>

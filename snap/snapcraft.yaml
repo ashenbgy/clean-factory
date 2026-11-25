@@ -1,0 +1,55 @@
+name: clean-factory
+title: Clean Factory
+version: '1.0.0'
+base: core24
+grade: stable
+license: MIT
+# Classic: a cleaner must read hidden folders (~/.cache, ~/.npm…), /tmp, Docker and system logs,
+# which strict confinement blocks. Needs Snap Store approval, see README.
+confinement: classic
+adopt-info: clean-factory   # summary and description come from the AppStream file
+
+platforms:
+  amd64:
+  arm64:
+
+apps:
+  clean-factory:
+    command: bin/clean-factory
+    desktop: usr/share/applications/io.github.ashenbgy.CleanFactory.desktop
+    common-id: io.github.ashenbgy.CleanFactory
+
+parts:
+  clean-factory:
+    plugin: dump
+    source: .
+    parse-info: [usr/share/metainfo/io.github.ashenbgy.CleanFactory.metainfo.xml]
+    organize:
+      app.py: lib/clean-factory/app.py
+      engine.py: lib/clean-factory/engine.py
+      snap/local/launcher.sh: bin/clean-factory
+      data/io.github.ashenbgy.CleanFactory.desktop: usr/share/applications/io.github.ashenbgy.CleanFactory.desktop
+      data/io.github.ashenbgy.CleanFactory.metainfo.xml: usr/share/metainfo/io.github.ashenbgy.CleanFactory.metainfo.xml
+      data/icons: usr/share/icons
+    stage:
+      - bin/clean-factory
+      - lib/clean-factory
+      - usr/share/applications
+      - usr/share/metainfo
+      - usr/share/icons
+
+  runtime:
+    # Classic snaps must bring their own libraries; these match Ubuntu 24.04 (core24).
+    plugin: nil
+    stage-packages:
+      - python3
+      - python3-gi
+      - gir1.2-gtk-4.0
+      - gir1.2-adw-1
+      - gir1.2-graphene-1.0
+      - libgtk-4-1
+      - libadwaita-1-0
+    build-attributes: [enable-patchelf]
+    prime:
+      - -usr/share/doc
+      - -usr/share/man

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Clean Factory
+GenericName=Disk Cleaner
+Comment=Free up disk space safely
+Exec=clean-factory
+Icon=io.github.ashenbgy.CleanFactory
+Terminal=false
+Categories=Utility;GTK;
+Keywords=clean;cleaner;cache;junk;temp;disk;space;storage;docker;node_modules;
+StartupNotify=true
+StartupWMClass=io.github.ashenbgy.CleanFactory

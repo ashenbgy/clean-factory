@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.ashenbgy.CleanFactory</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Clean Factory</name>
+  <summary>Free up disk space safely</summary>
+  <developer id="io.github.ashenbgy">
+    <name>ashenbgy</name>
+  </developer>
+  <description>
+    <p>
+      Clean Factory finds what is filling your disk and helps you clear it without surprises.
+      Every item gets a safety label, nothing is removed until you review it, and you can
+      move things to the Trash instead of deleting them.
+    </p>
+    <p>It looks for:</p>
+    <ul>
+      <li>App caches, thumbnails, crash reports, old temporary files, the APT cache and system logs</li>
+      <li>Package caches from npm, pip, Yarn, uv, pnpm, Bun, Gradle, Maven, Cargo and Flutter</li>
+      <li>Dependency and build folders in old projects, such as node_modules, .venv, target and build, with the command to recreate them</li>
+      <li>Unused Docker images, stopped containers, volumes and build cache</li>
+      <li>Large files, duplicate files and old downloads</li>
+    </ul>
+    <p>
+      Before cleaning, a risk check flags data used by open apps, files changed minutes ago and
+      personal files. A dry run shows exactly what would happen, and an activity log records every removal.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.ashenbgy.CleanFactory.desktop</launchable>
+  <icon type="stock">io.github.ashenbgy.CleanFactory</icon>
+  <categories>
+    <category>Utility</category>
+    <category>System</category>
+  </categories>
+  <keywords>
+    <keyword>cleaner</keyword>
+    <keyword>cache</keyword>
+    <keyword>disk space</keyword>
+    <keyword>junk</keyword>
+    <keyword>storage</keyword>
+  </keywords>
+  <branding>
+    <color type="primary" scheme_preference="light">#8fc1f7</color>
+    <color type="primary" scheme_preference="dark">#1f4f8f</color>
+  </branding>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>touch</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-11-23">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

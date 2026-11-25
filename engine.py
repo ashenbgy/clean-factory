@@ -1,0 +1,688 @@
+"""Clean Factory engine: scanning, safety checks and removal. No GUI code here.
+
+Self-check: python3 engine.py
+"""
+import hashlib, json, os, re, shutil, stat, subprocess, time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+
+HOME = str(Path.home())
+STATE_DIR = os.path.join(HOME, ".local/state/clean-factory")
+LOG_FILE = os.path.join(STATE_DIR, "activity.log")
+SETTINGS_FILE = os.path.join(HOME, ".config/clean-factory/settings.json")
+DEFAULTS = {"projects_root": HOME, "large_mb": 200, "downloads_days": 90, "project_idle_days": 30}
+
+SAFE, CAUTION, REVIEW = "safe", "caution", "review"
+DAY = 86400
+
+
+@dataclass
+class Cat:
+    key: str
+    title: str
+    desc: str
+    icon: str
+
+
+CATS = [
+    Cat("junk", "System Junk", "App caches, thumbnails, crash reports, old temp files, logs and Trash", "user-trash-symbolic"),
+    Cat("packages", "Package Caches", "npm, pip, Yarn, uv, Gradle, Maven, Cargo and Flutter downloads", "package-x-generic-symbolic"),
+    Cat("projects", "Old Projects", "Dependencies and build output your projects can recreate", "folder-documents-symbolic"),
+    Cat("docker", "Docker", "Unused images, stopped containers, volumes and build cache", "network-server-symbolic"),
+    Cat("large", "Large Files", "Big files in your home folder", "drive-harddisk-symbolic"),
+    Cat("dupes", "Duplicates", "Files with identical contents. One copy is always kept", "edit-copy-symbolic"),
+    Cat("downloads", "Old Downloads", "Downloads you haven't opened in a long time", "folder-download-symbolic"),
+]
+CAT = {c.key: c for c in CATS}
+
+
+@dataclass
+class Item:
+    id: str
+    cat: str
+    title: str
+    subtitle: str
+    safety: str
+    size: int = 0
+    path: str | None = None          # a file or folder to remove
+    cmd: list | None = None          # or a command to run instead
+    apps: tuple = ()                 # process names that use this data
+    keeper: str | None = None        # duplicates: the copy that stays
+    hint: str = ""                   # extra info shown in the review dialog
+    extra_confirm: str = ""          # ask again before running (e.g. Docker volumes)
+
+
+# ---------------- helpers ----------------
+def fmt_size(n):
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if abs(n) < 1000:
+            return f"{n:.0f} {unit}" if unit in ("bytes", "KB") else f"{n:.1f} {unit}"
+        n /= 1000
+    return f"{n:.2f} TB"
+
+
+def time_ago(ts):
+    s = time.time() - ts
+    for secs, name in ((365 * DAY, "year"), (30 * DAY, "month"), (7 * DAY, "week"), (DAY, "day"), (3600, "hour")):
+        if s >= secs:
+            n = int(s // secs)
+            return f"{n} {name}{'s' if n > 1 else ''} ago"
+    return "just now"
+
+
+def tilde(p):
+    return "~" + p[len(HOME):] if p == HOME or p.startswith(HOME + "/") else p
+
+
+def du(path):
+    try:
+        r = subprocess.run(["du", "-sb", "--", path], capture_output=True, text=True, timeout=300)
+        return int(r.stdout.split()[0]) if r.stdout else 0
+    except (subprocess.TimeoutExpired, ValueError):
+        return 0
+
+
+def run(cmd, timeout=30):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def load_settings():
+    try:
+        with open(SETTINGS_FILE) as f:
+            return {**DEFAULTS, **json.load(f)}
+    except (OSError, ValueError):
+        return dict(DEFAULTS)
+
+
+def save_settings(s):
+    os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
+    with open(SETTINGS_FILE, "w") as f:
+        json.dump(s, f, indent=2)
+
+
+def user_dirs():
+    """XDG folders like Downloads/Documents, read from ~/.config/user-dirs.dirs."""
+    dirs = {k: os.path.join(HOME, k.title()) for k in ("DOWNLOAD", "DOCUMENTS", "DESKTOP", "PICTURES", "VIDEOS", "MUSIC")}
+    dirs["DOWNLOAD"] = os.path.join(HOME, "Downloads")
+    try:
+        for line in open(os.path.join(HOME, ".config/user-dirs.dirs")):
+            m = re.match(r'XDG_(\w+)_DIR="(.*)"', line.strip())
+            if m and m.group(1) in dirs:
+                dirs[m.group(1)] = m.group(2).replace("$HOME", HOME)
+    except OSError:
+        pass
+    return dirs
+
+
+# ---------------- 1. System junk ----------------
+PACKAGE_CACHES = [  # (title, path, how it comes back)
+    ("npm cache", "~/.npm/_cacache", "npm"), ("pip cache", "~/.cache/pip", "pip"),
+    ("Yarn cache", "~/.cache/yarn", "Yarn"), ("uv cache", "~/.cache/uv", "uv"),
+    ("pnpm store", "~/.local/share/pnpm/store", "pnpm"), ("pnpm cache", "~/.cache/pnpm", "pnpm"),
+    ("Bun cache", "~/.bun/install/cache", "Bun"), ("node-gyp headers", "~/.cache/node-gyp", "node-gyp"),
+    ("TypeScript cache", "~/.cache/typescript", "TypeScript"), ("Go build cache", "~/.cache/go-build", "Go"),
+    ("Composer cache", "~/.cache/composer", "Composer"), ("Gradle caches", "~/.gradle/caches", "Gradle"),
+    ("Gradle wrapper downloads", "~/.gradle/wrapper/dists", "Gradle"),
+    ("Maven repository", "~/.m2/repository", "Maven"), ("Cargo registry cache", "~/.cargo/registry/cache", "Cargo"),
+    ("Flutter / Dart pub cache", "~/.pub-cache", "flutter pub get"),
+]
+HEAVY_CACHES = {"huggingface": "AI models", "torch": "AI models", "whisper": "AI models",
+                "ms-playwright": "Browsers for Playwright", "ms-playwright-go": "Browsers for Playwright",
+                "JetBrains": "IDE indexes"}
+CACHE_APPS = {"google-chrome": ("chrome",), "chromium": ("chromium", "chrome"), "mozilla": ("firefox",),
+              "Code": ("code",), "discord": ("Discord",), "spotify": ("spotify",), "Slack": ("slack",),
+              "thunderbird": ("thunderbird",), "evolution": ("evolution",), "tracker3": ("tracker-miner-fs-3",),
+              "JetBrains": ("java",), "Microsoft": ("msedge", "teams")}
+CACHE_NAMES = {"thumbnails": "Thumbnails", "google-chrome": "Google Chrome", "mozilla": "Firefox",
+               "pip": "pip", "fontconfig": "Font cache", "mesa_shader_cache": "Graphics shader cache",
+               "mesa_shader_cache_db": "Graphics shader cache", "tracker3": "GNOME search index",
+               "gstreamer-1.0": "GStreamer", "Code": "VS Code"}
+
+
+def scan_junk():
+    items = []
+    claimed = {os.path.expanduser(p) for _, p, _ in PACKAGE_CACHES}
+    cache = os.path.join(HOME, ".cache")
+    for e in sorted(os.scandir(cache), key=lambda e: e.name.lower()) if os.path.isdir(cache) else []:
+        if e.path in claimed:
+            continue
+        heavy = HEAVY_CACHES.get(e.name)
+        items.append(Item(e.path, "junk", CACHE_NAMES.get(e.name, e.name),
+                          f"{heavy}, downloaded again when needed" if heavy else "App cache, rebuilt automatically",
+                          CAUTION if heavy else SAFE, path=e.path, apps=CACHE_APPS.get(e.name, ())))
+
+    trash = os.path.join(HOME, ".local/share/Trash/files")
+    if os.path.isdir(trash) and os.listdir(trash):
+        items.append(Item("cmd:trash", "junk", "Trash", "Files you already deleted. Emptying is permanent",
+                          SAFE, size=du(trash), cmd=["gio", "trash", "--empty"]))
+
+    cutoff = time.time() - 3 * DAY
+    for base in ("/tmp", "/var/tmp"):
+        try:
+            for e in os.scandir(base):
+                st = e.stat(follow_symlinks=False)
+                if st.st_uid == os.getuid() and st.st_mtime < cutoff and not e.is_symlink():
+                    items.append(Item(e.path, "junk", e.name, f"Temporary file in {base}, last changed {time_ago(st.st_mtime)}",
+                                      SAFE, path=e.path))
+        except OSError:
+            pass
+
+    try:
+        for e in os.scandir("/var/crash"):
+            if e.name.endswith(".crash") and e.stat().st_uid == os.getuid():
+                items.append(Item(e.path, "junk", e.name, "Crash report", SAFE, path=e.path))
+    except OSError:
+        pass
+
+    if shutil.which("apt-get"):
+        n = du("/var/cache/apt/archives")
+        if n > 1_000_000:
+            items.append(Item("cmd:apt", "junk", "APT package cache", "Downloaded .deb installers. Needs your password",
+                              SAFE, size=n, cmd=["pkexec", "apt-get", "clean"]))
+    r = run(["journalctl", "--disk-usage"]) if shutil.which("journalctl") else None
+    m = r and re.search(r"take up ([\d.]+)([KMGT])", r.stdout + r.stderr)
+    if m:
+        total = float(m.group(1)) * {"K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12}[m.group(2)]
+        if total > 150e6:
+            items.append(Item("cmd:journal", "junk", "System logs", "Keeps the newest 100 MB. Needs your password",
+                              CAUTION, size=int(total - 100e6), cmd=["pkexec", "journalctl", "--vacuum-size=100M"]))
+    return items
+
+
+def scan_packages():
+    items = []
+    for title, p, tool in PACKAGE_CACHES:
+        path = os.path.expanduser(p)
+        if os.path.isdir(path):
+            items.append(Item(path, "packages", title, f"{tilde(path)} · downloaded again by {tool} when needed",
+                              CAUTION, path=path))
+    return items
+
+
+# ---------------- 2. Old projects ----------------
+CACHE_ONLY = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".sass-cache", ".parcel-cache",
+              ".turbo", ".nyc_output", ".tox"}
+DEP_DIRS = CACHE_ONLY | {"node_modules", ".venv", "venv", ".next", ".nuxt", ".svelte-kit", ".angular",
+                         ".dart_tool", ".gradle", "build", "dist", "out", "target", "coverage"}
+NODE_LOCKS = [("pnpm-lock.yaml", "pnpm install --frozen-lockfile"), ("yarn.lock", "yarn install --frozen-lockfile"),
+              ("bun.lockb", "bun install"), ("bun.lock", "bun install"), ("package-lock.json", "npm ci")]
+PY_LOCKS = [("uv.lock", "uv sync"), ("poetry.lock", "poetry install"), ("Pipfile.lock", "pipenv install"),
+            ("requirements.txt", "python3 -m venv {d} && {d}/bin/pip install -r requirements.txt")]
+
+
+def _project_info(proj, cache):
+    """Last activity, uncommitted Git changes. Cached per project folder."""
+    if proj in cache:
+        return cache[proj]
+    last = 0.0
+    try:
+        for e in os.scandir(proj):
+            if e.name not in DEP_DIRS and e.name != ".git":
+                last = max(last, e.stat(follow_symlinks=False).st_mtime)
+    except OSError:
+        pass
+    dirty = False
+    if os.path.isdir(os.path.join(proj, ".git")):
+        r = run(["git", "-C", proj, "log", "-1", "--format=%ct"])
+        if r and r.stdout.strip().isdigit():
+            last = max(last, float(r.stdout.strip()))
+        r = run(["git", "-C", proj, "status", "--porcelain", "--untracked-files=no"])
+        dirty = bool(r and r.stdout.strip())
+    cache[proj] = (last, dirty)
+    return cache[proj]
+
+
+def classify(proj, name, idle_days=30, cache=None):
+    """Decide if proj/name is regenerable output. Returns Item or None (= not ours to touch)."""
+    has = lambda *fs: next((f for f in fs if os.path.exists(os.path.join(proj, f))), None)
+    path = os.path.join(proj, name)
+    rebuild, safety, why = None, SAFE, []
+
+    if name in CACHE_ONLY:
+        rebuild = "rebuilt automatically"
+    elif name == "node_modules":
+        if not has("package.json"):
+            return None
+        lock = has(*(l for l, _ in NODE_LOCKS))
+        rebuild = dict(NODE_LOCKS)[lock] if lock else "npm install"
+        if not lock:
+            safety, why = CAUTION, ["no lockfile, may install newer versions"]
+    elif name in (".venv", "venv"):
+        if not os.path.exists(os.path.join(path, "pyvenv.cfg")):
+            return None
+        lock = has(*(l for l, _ in PY_LOCKS))
+        if lock:
+            rebuild = dict(PY_LOCKS)[lock].format(d=name)
+        else:
+            rebuild, safety, why = "reinstall packages by hand", REVIEW, ["no requirements or lockfile found"]
+    elif name in (".next", ".nuxt", ".svelte-kit", ".angular"):
+        if not has("package.json"):
+            return None
+        rebuild = "npm run build"
+    elif name == ".dart_tool":
+        if not has("pubspec.yaml"):
+            return None
+        rebuild = "flutter pub get"
+    elif name == ".gradle":
+        if not has("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"):
+            return None
+        rebuild = "rebuilt automatically by Gradle"
+    elif name == "build":
+        m = has("pubspec.yaml", "build.gradle", "build.gradle.kts", "CMakeLists.txt", "package.json", "pyproject.toml", "setup.py")
+        if not m:
+            return None
+        rebuild = {"pubspec.yaml": "flutter build", "build.gradle": "./gradlew build", "build.gradle.kts": "./gradlew build",
+                   "CMakeLists.txt": "cmake --build", "package.json": "npm run build"}.get(m, "python3 -m build")
+    elif name in ("dist", "out"):
+        m = has("package.json", "pyproject.toml", "setup.py")
+        if not m:
+            return None
+        rebuild = "npm run build" if m == "package.json" else "python3 -m build"
+        safety, why = CAUTION, ["may hold release files you shipped"]
+    elif name == "target":
+        m = has("Cargo.toml", "pom.xml")
+        if not m:
+            return None
+        rebuild = "cargo build" if m == "Cargo.toml" else "mvn package"
+    elif name == "coverage":
+        if not has("package.json", "pyproject.toml", "setup.py"):
+            return None
+        rebuild = "run your tests again"
+    else:
+        return None
+
+    last, dirty = _project_info(proj, {} if cache is None else cache)
+    if name not in CACHE_ONLY:
+        if last and time.time() - last < idle_days * DAY:
+            why.append("still in active use")
+            safety = CAUTION if safety == SAFE else safety
+        if dirty:
+            why.append("uncommitted Git changes")
+            safety = CAUTION if safety == SAFE else safety
+    when = f"Last worked on {time_ago(last)}" if last else "Project"
+    sub = f"{tilde(proj)} · {when}" + (f" · {', '.join(why)}" if why else "")
+    return Item(path, "projects", f"{os.path.basename(proj)} / {name}", sub, safety, path=path,
+                hint=f"Recreate with: {rebuild}")
+
+
+def scan_projects(root, idle_days=30):
+    items, cache = [], {}
+    for dirpath, dirnames, _ in os.walk(root):
+        keep = []
+        for d in dirnames:
+            if d in DEP_DIRS:
+                it = classify(dirpath, d, idle_days, cache)
+                if it:
+                    items.append(it)
+                continue  # never descend into dependency/build folders
+            if d.startswith(".") or (dirpath == HOME and d == "snap"):
+                continue
+            keep.append(d)
+        dirnames[:] = keep
+    return items
+
+
+# ---------------- 3. Docker ----------------
+def _docker_size(s):
+    m = re.match(r"([\d.]+)\s*([kKMGT]?B)", s or "")
+    return int(float(m.group(1)) * {"B": 1, "kB": 1e3, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}[m.group(2)]) if m else 0
+
+
+def scan_docker():
+    """Returns (items, status message or '')."""
+    if not shutil.which("docker"):
+        return [], "Docker isn't installed."
+    r = run(["docker", "system", "df", "--format", "{{json .}}"], timeout=20)
+    if not r or r.returncode:
+        err = (r.stderr if r else "").strip().splitlines()
+        return [], "Docker isn't running, or you don't have permission to use it." + (f"\n{err[-1]}" if err else "")
+    rows = {}
+    for line in r.stdout.splitlines():
+        try:
+            d = json.loads(line)
+            rows[d["Type"]] = d
+        except (ValueError, KeyError):
+            pass
+    spec = [("Build Cache", "cmd:docker-build", "Build cache", "Layers from earlier builds, recreated on the next build", SAFE,
+             ["docker", "builder", "prune", "-af"], ""),
+            ("Images", "cmd:docker-images", "Unused images", "Images no container uses. Pulled again when needed", CAUTION,
+             ["docker", "image", "prune", "-af"], ""),
+            ("Containers", "cmd:docker-containers", "Stopped containers", "Containers that aren't running, and their changes", CAUTION,
+             ["docker", "container", "prune", "-f"], ""),
+            ("Local Volumes", "cmd:docker-volumes", "Unused volumes", "May hold databases or other data you need", REVIEW,
+             ["docker", "volume", "prune", "-af"],
+             "Docker volumes often hold database data. Removing unused volumes can't be undone.")]
+    items = []
+    for typ, iid, title, sub, safety, cmd, confirm in spec:
+        n = _docker_size(rows.get(typ, {}).get("Reclaimable"))
+        if n > 0:
+            items.append(Item(iid, "docker", title, sub, safety, size=n, cmd=cmd, extra_confirm=confirm,
+                              hint=f"Runs: {' '.join(cmd)}"))
+    return items, ""
+
+
+# ---------------- 4. Large files, duplicates, old downloads ----------------
+def _walk_files(root):
+    """Regular files under root, skipping hidden folders, ~/snap and project dependency folders."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in DEP_DIRS
+                       and not (dirpath == HOME and d == "snap")]
+        for f in filenames:
+            p = os.path.join(dirpath, f)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                yield p, st
+
+
+def scan_large(min_mb=200, root=HOME):
+    return [Item(p, "large", os.path.basename(p), f"{tilde(os.path.dirname(p))} · changed {time_ago(st.st_mtime)}",
+                 REVIEW, size=st.st_size, path=p)
+            for p, st in _walk_files(root) if st.st_size >= min_mb * 1_000_000]
+
+
+def _digest(path, limit=None):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        if limit:
+            h.update(f.read(limit))
+        else:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+    return h.hexdigest()
+
+
+def scan_dupes(roots=None, min_bytes=1_000_000):
+    if roots is None:
+        roots = [d for d in user_dirs().values() if os.path.isdir(d) and d != HOME]
+    downloads = user_dirs()["DOWNLOAD"]
+    by_size, seen = {}, set()
+    for root in roots:
+        for p, st in _walk_files(root):
+            if st.st_size >= min_bytes and (st.st_dev, st.st_ino) not in seen:  # hard links aren't real copies
+                seen.add((st.st_dev, st.st_ino))
+                by_size.setdefault(st.st_size, []).append((p, st))
+    items = []
+    for size, files in by_size.items():
+        if len(files) < 2:
+            continue
+        groups = {}
+        for p, st in files:  # cheap check on the first 64 KB, then the full contents
+            try:
+                groups.setdefault(_digest(p, 65536), []).append((p, st))
+            except OSError:
+                pass
+        for cands in groups.values():
+            full = {}
+            for p, st in cands if len(cands) > 1 else []:
+                try:
+                    full.setdefault(_digest(p), []).append((p, st))
+                except OSError:
+                    pass
+            for same in full.values():
+                if len(same) < 2:
+                    continue
+                # Keep the copy outside Downloads, else the oldest.
+                same.sort(key=lambda x: (x[0].startswith(downloads + "/"), x[1].st_mtime))
+                keeper = same[0][0]
+                for p, st in same[1:]:
+                    items.append(Item(p, "dupes", os.path.basename(p),
+                                      f"{tilde(os.path.dirname(p))} · same as {tilde(keeper)}, which is kept",
+                                      REVIEW, size=size, path=p, keeper=keeper))
+    return items
+
+
+def scan_old_downloads(days=90):
+    d = user_dirs()["DOWNLOAD"]
+    cutoff, items = time.time() - days * DAY, []
+    try:
+        for e in os.scandir(d):
+            st = e.stat(follow_symlinks=False)
+            last = max(st.st_atime, st.st_mtime)
+            if last < cutoff and not e.is_symlink():
+                items.append(Item(e.path, "downloads", e.name, f"Last opened {time_ago(last)}", REVIEW, path=e.path))
+    except OSError:
+        pass
+    return items
+
+
+# ---------------- scanning everything ----------------
+def measure(items):
+    todo = [it for it in items if it.path and not it.size]
+    with ThreadPoolExecutor(8) as ex:
+        for it, n in zip(todo, ex.map(du, (it.path for it in todo))):
+            it.size = n
+
+
+def scan_all(settings, progress=lambda text, found: None):
+    """Returns ({cat_key: [Item]}, docker_status). progress(text, bytes_found_so_far)."""
+    out, found, docker_status = {}, 0, ""
+    steps = [("junk", "Checking app caches and temp files", scan_junk),
+             ("packages", "Checking package caches", scan_packages),
+             ("projects", "Looking through your projects",
+              lambda: scan_projects(settings["projects_root"], settings["project_idle_days"])),
+             ("docker", "Asking Docker", None),
+             ("large", "Looking for large files", lambda: scan_large(settings["large_mb"])),
+             ("dupes", "Comparing files for duplicates", scan_dupes),
+             ("downloads", "Checking old downloads", lambda: scan_old_downloads(settings["downloads_days"]))]
+    for key, text, fn in steps:
+        progress(text, found)
+        try:
+            if key == "docker":
+                items, docker_status = scan_docker()
+            else:
+                items = fn()
+            measure(items)
+            items = [it for it in items if it.size > (512_000 if key == "junk" else 0)]
+        except OSError:
+            items = []
+        items.sort(key=lambda it: -it.size)
+        out[key] = items
+        found += sum(it.size for it in items)
+    progress("Done", found)
+    return out, docker_status
+
+
+# ---------------- safety ----------------
+def _running(names):
+    return [n for n in names if (r := run(["pgrep", "-x", n], 5)) and r.returncode == 0]
+
+
+def _recently_changed(path, minutes=10):
+    cutoff = time.time() - minutes * 60
+    try:
+        if os.lstat(path).st_mtime > cutoff:
+            return True
+        if os.path.isdir(path) and not os.path.islink(path):
+            for i, e in enumerate(os.scandir(path)):
+                if i > 500:
+                    break
+                if e.stat(follow_symlinks=False).st_mtime > cutoff:
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def risks(items):
+    """{item.id: reason} for items that deserve a second look before cleaning."""
+    out = {}
+    removing = {it.path for it in items if it.path}
+    for it in items:
+        reasons = []
+        if it.apps and (r := _running(it.apps)):
+            reasons.append(f"{r[0]} is running and may be using this. Quit it first")
+        if it.path and _recently_changed(it.path):
+            reasons.append("Changed in the last few minutes")
+        if it.safety == REVIEW and it.cat in ("large", "dupes", "downloads"):
+            reasons.append("Personal file. Check it's really unwanted")
+        if it.keeper and it.keeper in removing:
+            reasons.append("The copy that should be kept is also selected")
+        if reasons:
+            out[it.id] = "; ".join(reasons)
+    return out
+
+
+PROTECTED = {HOME, *(os.path.join(HOME, p) for p in (
+    ".ssh", ".gnupg", ".config", ".local", ".local/share", ".local/share/keyrings", ".cache", ".pki",
+    "Desktop", "Documents", "Downloads", "Pictures", "Videos", "Music", "Public", "Templates"))}
+NEVER_INSIDE = [os.path.join(HOME, p) for p in (".ssh", ".gnupg", ".local/share/keyrings", ".pki")]
+ALLOWED_ROOTS = [HOME, "/tmp", "/var/tmp", "/var/crash"]
+
+
+def verify(it):
+    """Re-check right before removal. Returns None if OK, else why it's refused."""
+    if it.cmd:
+        return None
+    p = it.path
+    if not p or not os.path.lexists(p):
+        return "Already gone"
+    real = os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p))
+    if not any(real.startswith(r + "/") for r in ALLOWED_ROOTS):
+        return "Outside the folders Clean Factory may touch"
+    if real in PROTECTED or any(q.startswith(real + "/") for q in PROTECTED):
+        return "Protected folder"
+    if any(real == q or real.startswith(q + "/") for q in NEVER_INSIDE):
+        return "Holds keys or passwords"
+    return None
+
+
+def log(action, it, msg=""):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(LOG_FILE, "a") as f:
+        target = " ".join(it.cmd) if it.cmd else it.path
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {action:<9} {fmt_size(it.size):>9}  {target}"
+                + (f"  ({msg})" if msg else "") + "\n")
+
+
+def log_note(text):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(LOG_FILE, "a") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {text}\n")
+
+
+def read_log(max_lines=2000):
+    try:
+        with open(LOG_FILE) as f:
+            return "".join(f.readlines()[-max_lines:])
+    except OSError:
+        return ""
+
+
+def _remove(path):
+    if os.path.isdir(path) and not os.path.islink(path):
+        def unlock(fn, p, _exc):  # read-only files (e.g. Go modules): make writable, retry
+            os.chmod(os.path.dirname(p), 0o755)
+            if os.path.lexists(p) and not os.path.isdir(p):
+                os.chmod(p, 0o644)
+            fn(p)
+        try:
+            shutil.rmtree(path, onexc=unlock)        # Python 3.12+
+        except TypeError:
+            shutil.rmtree(path, onerror=unlock)
+    else:
+        os.remove(path)
+
+
+def clean(items, mode="trash", dry=False, progress=lambda i, n, it: None):
+    """mode: 'trash' or 'delete'. Commands always run. Returns [(item, ok, message)]."""
+    results = []
+    removing = {it.path for it in items if it.path}
+    for i, it in enumerate(items):
+        progress(i, len(items), it)
+        why = verify(it)
+        if not why and it.keeper and it.keeper in removing:
+            why = "Kept, because the other copy is being removed too"
+        if why:
+            results.append((it, False, why))
+            if not dry:
+                log("SKIPPED", it, why)
+            continue
+        verb = "RUN" if it.cmd else ("TRASH" if mode == "trash" else "DELETE")
+        if dry:
+            results.append((it, True, {"RUN": "Would run", "TRASH": "Would move to Trash", "DELETE": "Would delete"}[verb]))
+            continue
+        try:
+            if it.cmd:
+                r = subprocess.run(it.cmd, capture_output=True, text=True, timeout=600)
+                if r.returncode:
+                    raise OSError((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip()
+                                  else f"Exited with code {r.returncode} (cancelled?)")
+            elif mode == "trash":
+                r = subprocess.run(["gio", "trash", "--", it.path], capture_output=True, text=True, timeout=600)
+                if r.returncode:
+                    raise OSError(r.stderr.strip() or "Couldn't move to Trash")
+            else:
+                _remove(it.path)
+            results.append((it, True, "Done"))
+            log(verb, it)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            msg = str(e).replace(str(it.path), "").strip(": ") or "Failed"
+            results.append((it, False, msg))
+            log("FAILED", it, msg)
+    progress(len(items), len(items), None)
+    return results
+
+
+# ---------------- self-check ----------------
+if __name__ == "__main__":
+    import tempfile
+    with tempfile.TemporaryDirectory() as t:
+        STATE_DIR = os.path.join(t, "state")          # keep test runs out of the real Activity Log
+        LOG_FILE = os.path.join(STATE_DIR, "activity.log")
+        def mk(rel, data=None):
+            p = os.path.join(t, rel)
+            if data is None:
+                os.makedirs(p, exist_ok=True)
+            else:
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                open(p, "w").write(data)
+            return p
+        old = time.time() - 90 * DAY
+        mk("web/package.json", "{}"); mk("web/package-lock.json", "{}"); mk("web/node_modules/x/i.js", "1")
+        mk("web/src/__pycache__/a.pyc", "x"); mk("web/dist/app.js", "x")
+        for f in ("package.json", "package-lock.json", "src"):
+            os.utime(os.path.join(t, "web", f), (old, old))
+        mk("api/requirements.txt", "flask"); mk("api/.venv/pyvenv.cfg", "home=/usr")
+        mk("notes/build/report.txt", "my notes")      # no build file: must NOT be touched
+        mk("notes/venv/readme.txt", "not a venv")     # no pyvenv.cfg: must NOT be touched
+        mk("web/node_modules/.git/x", "1")
+
+        got = {os.path.relpath(it.path, t): it for it in scan_projects(t)}
+        assert set(got) == {"web/node_modules", "web/src/__pycache__", "web/dist", "api/.venv"}, sorted(got)
+        assert got["web/node_modules"].safety == SAFE and "npm ci" in got["web/node_modules"].hint
+        assert got["web/dist"].safety == CAUTION
+        assert got["api/.venv"].safety == CAUTION and "requirements.txt" in got["api/.venv"].hint  # fresh project
+
+        big = "A" * 2_000_000
+        a, b, c = mk("docs/a.bin", big), mk("dl/a copy.bin", big), mk("docs/c.bin", "B" * 2_000_000)
+        os.link(a, os.path.join(t, "docs/hardlink.bin"))
+        dup = scan_dupes([os.path.join(t, "docs"), os.path.join(t, "dl")])
+        assert len(dup) == 1 and dup[0].keeper in (a, os.path.join(t, "docs/hardlink.bin")), dup
+
+        measure(list(got.values()))
+        assert all(it.size > 0 for it in got.values())
+        dry = clean(list(got.values()), "delete", dry=True)
+        assert all(ok for _, ok, _ in dry) and os.path.exists(os.path.join(t, "web/node_modules"))
+
+        res = clean(list(got.values()), "delete")
+        assert all(ok for _, ok, _ in res), res
+        assert not os.path.exists(os.path.join(t, "web/node_modules"))
+        assert os.path.exists(os.path.join(t, "notes/build/report.txt")) and os.path.exists(os.path.join(t, "web/package.json"))
+
+        # Duplicate whose keeper is also being removed: the copy must survive.
+        k = Item(dup[0].keeper, "large", "k", "", REVIEW, path=dup[0].keeper)
+        res = dict((r[0].id, r[1]) for r in clean([k, dup[0]], "delete", dry=True))
+        assert res[k.id] and not res[dup[0].id]
+
+    for bad in (HOME, os.path.join(HOME, ".ssh"), os.path.join(HOME, ".ssh/id_rsa"), "/etc/passwd", os.path.join(HOME, ".local")):
+        assert verify(Item(bad, "x", "", "", SAFE, path=bad)) or not os.path.lexists(bad), bad
+    assert _docker_size("1.234GB (50%)") == 1_234_000_000 and _docker_size("0B") == 0
+    assert fmt_size(6_990_000_000) == "7.0 GB" and fmt_size(512) == "512 bytes"
+    print("engine self-check ok")
