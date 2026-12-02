@@ -11,7 +11,7 @@ Developed by **ashenbgy**. MIT licensed.
 [![Get it from the Snap Store](https://snapcraft.io/static/images/badges/en/snap-store-black.svg)](https://snapcraft.io/clean-factory)
 or download the full version (.deb) from [Releases](https://github.com/ashenbgy/clean-factory/releases).
 
-![Old projects](screenshots/2-old-projects.png)
+![Old projects](screenshots/deb/2-old-projects.png)
 
 ## Run from source
 
