@@ -1,10 +1,17 @@
 # Clean Factory
 
+![Clean Factory](screenshots/banner.png)
+
 Free up disk space on Ubuntu safely. Clean Factory finds caches, temp files, old project
 dependencies, Docker leftovers, large files, duplicates and old downloads. It labels each one
 Safe, Caution or Review, and removes nothing until you confirm.
 
 Developed by **ashenbgy**. MIT licensed.
+
+[![Get it from the Snap Store](https://snapcraft.io/static/images/badges/en/snap-store-black.svg)](https://snapcraft.io/clean-factory)
+or download the full version (.deb) from [Releases](https://github.com/ashenbgy/clean-factory/releases).
+
+![Old projects](screenshots/2-old-projects.png)
 
 ## Run from source
 
