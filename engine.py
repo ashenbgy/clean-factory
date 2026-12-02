@@ -7,10 +7,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-HOME = str(Path.home())
-STATE_DIR = os.path.join(HOME, ".local/state/clean-factory")
+# Strict snap: HOME is the snap's private folder, SNAP_REAL_HOME is the user's. Our own settings and
+# log stay in the private one (hidden folders of the real home are off limits there).
+HOME = os.environ.get("SNAP_REAL_HOME") or str(Path.home())
+OWN_HOME = str(Path.home())
+SANDBOX = os.environ.get("CF_SANDBOX") == "1"   # set by the strict snap: no /tmp, Docker, pkexec or Trash folder
+FULL_VERSION_URL = "https://github.com/ashenbgy/clean-factory/releases"
+STATE_DIR = os.path.join(OWN_HOME, ".local/state/clean-factory")
 LOG_FILE = os.path.join(STATE_DIR, "activity.log")
-SETTINGS_FILE = os.path.join(HOME, ".config/clean-factory/settings.json")
+SETTINGS_FILE = os.path.join(OWN_HOME, ".config/clean-factory/settings.json")
 DEFAULTS = {"projects_root": HOME, "large_mb": 200, "downloads_days": 90, "project_idle_days": 30}
 
 SAFE, CAUTION, REVIEW = "safe", "caution", "review"
@@ -154,6 +159,8 @@ def scan_junk():
         items.append(Item(e.path, "junk", CACHE_NAMES.get(e.name, e.name),
                           f"{heavy}, downloaded again when needed" if heavy else "App cache, rebuilt automatically",
                           CAUTION if heavy else SAFE, path=e.path, apps=CACHE_APPS.get(e.name, ())))
+    if SANDBOX:
+        return items
 
     trash = os.path.join(HOME, ".local/share/Trash/files")
     if os.path.isdir(trash) and os.listdir(trash):
@@ -334,6 +341,8 @@ def _docker_size(s):
 
 def scan_docker():
     """Returns (items, status message or '')."""
+    if SANDBOX:
+        return [], f"Docker cleanup is only in the full version (.deb): {FULL_VERSION_URL}"
     if not shutil.which("docker"):
         return [], "Docker isn't installed."
     r = run(["docker", "system", "df", "--format", "{{json .}}"], timeout=20)
@@ -615,9 +624,11 @@ def clean(items, mode="trash", dry=False, progress=lambda i, n, it: None):
                     raise OSError((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip()
                                   else f"Exited with code {r.returncode} (cancelled?)")
             elif mode == "trash":
-                r = subprocess.run(["gio", "trash", "--", it.path], capture_output=True, text=True, timeout=600)
-                if r.returncode:
-                    raise OSError(r.stderr.strip() or "Couldn't move to Trash")
+                from gi.repository import Gio, GLib   # GLib uses the Trash portal inside a snap
+                try:
+                    Gio.File.new_for_path(it.path).trash(None)
+                except GLib.Error as e:
+                    raise OSError(e.message or "Couldn't move to Trash")
             else:
                 _remove(it.path)
             results.append((it, True, "Done"))

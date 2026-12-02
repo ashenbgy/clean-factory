@@ -4,6 +4,7 @@ __pycache__/
 
 # Snap builds (upload these, don't commit them)
 *.snap
+*.deb
 parts/
 stage/
 prime/

@@ -33,51 +33,35 @@ Check the engine with `python3 engine.py` (runs in a temp folder and touches not
 | `data/` | Desktop entry, AppStream metadata and app icon |
 | `snap/snapcraft.yaml` | Snap package recipe |
 | `snap/local/launcher.sh` | Starts the app inside the snap |
+| `build-deb.sh` | Builds the full version as a `.deb` |
 
-## Publish to the Ubuntu App Center (Snap Store)
+## Two versions
 
-### 1. Install the build tools (one time)
+| | Snap Store (App Center) | `.deb` (GitHub Releases) |
+|---|---|---|
+| Projects, large files, duplicates, old downloads | ✅ | ✅ |
+| App and package caches (`~/.cache`, `~/.npm`…) | ❌ sandbox | ✅ |
+| `/tmp`, crash reports, APT cache, system logs, Trash | ❌ sandbox | ✅ |
+| Docker | ❌ sandbox | ✅ |
+
+The snap is strictly confined (the store declined classic confinement), so `CF_SANDBOX=1`
+makes the engine skip what the sandbox can't reach.
+
+### Build the .deb
+
+```bash
+./build-deb.sh                                   # creates clean-factory_<version>_all.deb
+sudo apt install ./clean-factory_1.1.0_all.deb
+```
+
+Upload the `.deb` to a GitHub release at <https://github.com/ashenbgy/clean-factory/releases>.
+
+### Build and upload the snap
 
 ```bash
 sudo snap install snapcraft --classic
-sudo snap install lxd
-sudo lxd init --auto
-sudo usermod -aG lxd "$USER"     # then log out and back in
+sudo snap install lxd && sudo lxd init --auto && sudo usermod -aG lxd "$USER"   # then log out and in
+snapcraft                                        # creates clean-factory_1.1.0_amd64.snap
+sudo snap install --dangerous ./clean-factory_1.1.0_amd64.snap
+snapcraft upload --release=stable clean-factory_1.1.0_amd64.snap
 ```
-
-### 2. Build and test locally
-
-```bash
-cd clean-factory
-snapcraft                                       # creates clean-factory_1.0.0_amd64.snap
-sudo snap install --classic --dangerous ./clean-factory_1.0.0_amd64.snap
-clean-factory                                   # or open it from the app grid
-```
-
-### 3. Register the name and upload
-
-```bash
-snapcraft login                                 # needs an Ubuntu One account
-snapcraft register clean-factory                # pick another name if it's taken, and change `name:` in snapcraft.yaml
-snapcraft upload --release=edge clean-factory_1.0.0_amd64.snap
-```
-
-### 4. Ask for classic confinement
-
-Classic snaps are reviewed by hand. Your upload stays "pending review" until Snap Store reviewers
-approve classic access. Post in the **store-requests** category at <https://forum.snapcraft.io>, for example:
-
-> **Classic confinement request for clean-factory**
->
-> Clean Factory is a disk cleaner for Ubuntu. Its main job needs access that strict confinement
-> doesn't allow: reading and removing app caches in hidden folders (`~/.cache`, `~/.npm`,
-> `~/.gradle`, `~/.m2`), old files the user owns in `/tmp` and `/var/tmp`, running `docker` prune
-> commands, and running `apt-get clean` and `journalctl --vacuum-size` through `pkexec`.
-> Nothing is removed without the user reviewing and confirming it. Removal is limited to the
-> user's home, `/tmp`, `/var/tmp` and `/var/crash`, and keys and keyrings are refused.
-
-### 5. Store listing
-
-After approval, open <https://snapcraft.io/clean-factory/listing> to add screenshots, then promote
-the release to `stable`. Use screenshots of a test account, because real scans show your own file
-paths.

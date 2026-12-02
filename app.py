@@ -47,7 +47,7 @@ SAFETY_TEXT = {E.SAFE: ("Safe", "Rebuilt automatically. Ticked for you"),
                E.REVIEW: ("Review", "Could be personal. Check each item")}
 PAGE_CHUNK = 150
 APP_ID = "io.github.ashenbgy.CleanFactory"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -745,7 +745,7 @@ class Window(Adw.ApplicationWindow):
         if failed:
             t.set_button_label("View Log")
             t.connect("button-clicked", lambda *_: self.side.select_row(self.side_rows["log"]))
-        elif trashed:
+        elif trashed and not E.SANDBOX:   # the snap can't reach the Trash folder to empty it
             t.set_title(f"{msg}. Empty the Trash to free the space")
             t.set_button_label("Empty Trash")
             t.connect("button-clicked", lambda *_: self.empty_trash())
@@ -845,7 +845,10 @@ class Window(Adw.ApplicationWindow):
 
 class App(Adw.Application):
     def __init__(self):
-        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        # A strict snap may not own its D-Bus name without an extra slot, so skip registering there
+        # (the only cost: a second launch opens a second window instead of focusing the first).
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE if E.SANDBOX
+                         else Gio.ApplicationFlags.DEFAULT_FLAGS)
 
     def do_activate(self):
         if (w := self.get_active_window()):
