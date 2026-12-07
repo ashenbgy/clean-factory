@@ -47,8 +47,9 @@ Check the engine with `python3 engine.py` (runs in a temp folder and touches not
 | | Snap Store (App Center) | `.deb` (GitHub Releases) |
 |---|---|---|
 | Projects, large files, duplicates, old downloads | ✅ | ✅ |
+| Disk Usage view, always-skip list | ✅ | ✅ |
 | App and package caches (`~/.cache`, `~/.npm`…) | ❌ sandbox | ✅ |
-| `/tmp`, crash reports, APT cache, system logs, Trash | ❌ sandbox | ✅ |
+| `/tmp`, crash reports, APT cache, system logs, Trash, old snap versions | ❌ sandbox | ✅ |
 | Docker | ❌ sandbox | ✅ |
 
 The snap is strictly confined (the store declined classic confinement), so `CF_SANDBOX=1`
@@ -58,7 +59,7 @@ makes the engine skip what the sandbox can't reach.
 
 ```bash
 ./build-deb.sh                                   # creates clean-factory_<version>_all.deb
-sudo apt install ./clean-factory_1.1.0_all.deb
+sudo apt install ./clean-factory_1.2.0_all.deb
 ```
 
 Upload the `.deb` to a GitHub release at <https://github.com/ashenbgy/clean-factory/releases>.
@@ -68,7 +69,7 @@ Upload the `.deb` to a GitHub release at <https://github.com/ashenbgy/clean-fact
 ```bash
 sudo snap install snapcraft --classic
 sudo snap install lxd && sudo lxd init --auto && sudo usermod -aG lxd "$USER"   # then log out and in
-snapcraft                                        # creates clean-factory_1.1.0_amd64.snap
-sudo snap install --dangerous ./clean-factory_1.1.0_amd64.snap
-snapcraft upload --release=stable clean-factory_1.1.0_amd64.snap
+snapcraft pack                                   # creates clean-factory_1.2.0_amd64.snap
+sudo snap install --dangerous ./clean-factory_1.2.0_amd64.snap
+snapcraft upload --release=stable clean-factory_1.2.0_amd64.snap
 ```

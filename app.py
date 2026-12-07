@@ -41,13 +41,15 @@ CSS = b"""
 .legend-dot.empty { background: alpha(currentColor, 0.15); }
 .mono { font-family: monospace; font-size: 0.9em; }
 .numeric { font-feature-settings: "tnum"; }
+progressbar.usage trough, progressbar.usage progress { min-height: 8px; border-radius: 999px; }
+progressbar.usage progress { background-color: #3584e4; }
 """
 SAFETY_TEXT = {E.SAFE: ("Safe", "Rebuilt automatically. Ticked for you"),
                E.CAUTION: ("Caution", "Usually fine, may need re-downloading"),
                E.REVIEW: ("Review", "Could be personal. Check each item")}
 PAGE_CHUNK = 150
 APP_ID = "io.github.ashenbgy.CleanFactory"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -237,6 +239,10 @@ class CategoryPage(Gtk.Stack):
                            css_classes=["flat", "circular"])
             b.connect("clicked", lambda *_: self.win.reveal(it.path))
             row.add_suffix(b)
+            skip = Gtk.Button(icon_name="action-unavailable-symbolic", valign=Gtk.Align.CENTER,
+                              tooltip_text="Always skip this (add to excluded folders)", css_classes=["flat", "circular"])
+            skip.connect("clicked", lambda *_: self.win.exclude(it.path))
+            row.add_suffix(skip)
         return row
 
     def sync_checks(self):
@@ -244,6 +250,97 @@ class CategoryPage(Gtk.Stack):
             want = iid in self.win.selected
             if chk.get_active() != want:
                 chk.set_active(want)
+
+
+# ---------------- disk usage explorer ----------------
+class UsagePage(Gtk.Stack):
+    """Read-only folder size browser, starting at home. Each folder is measured with one du pass, then cached."""
+    LIMIT = 200
+
+    def __init__(self, win):
+        super().__init__(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.win, self.path, self.cache, self.loading = win, E.HOME, {}, None
+
+        body = vbox(18, margin_top=24, margin_bottom=32, margin_start=24, margin_end=24)
+        titles = vbox(4)
+        titles.append(label("Disk Usage", ("title-1",), xalign=0))
+        titles.append(label("See which folders take the most space. Open a folder to look inside. Nothing is changed here.",
+                            ("dim-label",), xalign=0, wrap=True))
+        body.append(titles)
+        bar = hbox(8)
+        self.up = Gtk.Button(icon_name="go-up-symbolic", tooltip_text="Up one folder", valign=Gtk.Align.CENTER)
+        self.up.connect("clicked", lambda *_: self.open(os.path.dirname(self.path)))
+        bar.append(self.up)
+        self.where = label("", ("heading",), xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.START)
+        bar.append(self.where)
+        bar.append(button("Show in Files", lambda: Gtk.FileLauncher.new(Gio.File.new_for_path(self.path)).launch(
+            self.win, None, None), ("pill",)))
+        refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Measure again", valign=Gtk.Align.CENTER)
+        refresh.connect("clicked", lambda *_: (self.cache.clear(), self.open(self.path)))
+        bar.append(refresh)
+        body.append(bar)
+        self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"])
+        self.listbox.connect("row-activated", lambda _lb, row: getattr(row, "dir", None) and self.open(row.dir))
+        body.append(self.listbox)
+        self.note = label("", ("dim-label", "caption"), halign=Gtk.Align.CENTER)
+        body.append(self.note)
+        clamp = Adw.Clamp(maximum_size=920, tightening_threshold=700, child=body)
+        self.add_named(Gtk.ScrolledWindow(child=clamp, hscrollbar_policy=Gtk.PolicyType.NEVER), "list")
+
+        busy = vbox(12, valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
+        spin = Gtk.Spinner(spinning=True)
+        spin.set_size_request(32, 32)
+        busy.append(spin)
+        self.busy_label = label("", ("title-3",))
+        busy.append(self.busy_label)
+        busy.append(label("Big folders can take a minute.", ("dim-label",)))
+        self.add_named(busy, "busy")
+
+    def open(self, path):
+        path = path if path == E.HOME or path.startswith(E.HOME + "/") else E.HOME
+        self.path, self.loading = path, path
+        self.where.set_label(E.tilde(path))
+        self.up.set_sensitive(path != E.HOME)
+        if path in self.cache:
+            return self.show(path, self.cache[path])
+        self.busy_label.set_label(f"Measuring {E.tilde(path)}…")
+        self.set_visible_child_name("busy")
+
+        def work():
+            entries = E.folder_sizes(path)
+            GLib.idle_add(lambda: self.show(path, entries) and False)
+        threading.Thread(target=work, daemon=True).start()
+
+    def show(self, path, entries):
+        self.cache[path] = entries
+        if path != self.loading:  # the user moved on while this was measuring
+            return
+        while (row := self.listbox.get_first_child()):
+            self.listbox.remove(row)
+        whole = max(1, sum(n for n, _, _ in entries))
+        for n, p, is_dir in entries[:self.LIMIT]:
+            pct = 100 * n / whole
+            row = arow(title=os.path.basename(p), subtitle=f"{pct:.0f}% of this folder" if pct >= 1 else "Less than 1%",
+                       activatable=is_dir)
+            row.dir = p if is_dir else None
+            row.add_prefix(Gtk.Image(icon_name="folder-symbolic" if is_dir else "text-x-generic-symbolic"))
+            bar = Gtk.ProgressBar(fraction=n / whole, valign=Gtk.Align.CENTER, css_classes=["usage"])
+            bar.set_size_request(120, -1)
+            row.add_suffix(bar)
+            row.add_suffix(label(E.fmt_size(n), ("numeric", "dim-label"), width_chars=9, xalign=1))
+            if is_dir:
+                row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+            else:
+                b = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Show in Files",
+                               css_classes=["flat", "circular"])
+                b.connect("clicked", lambda *_, q=p: self.win.reveal(q))
+                row.add_suffix(b)
+            self.listbox.append(row)
+        self.listbox.set_visible(bool(entries))
+        left = len(entries) - self.LIMIT
+        self.note.set_label("This folder is empty, or Clean Factory can't read it." if not entries else
+                            f"{E.fmt_size(whole)} in all" + (f" · {left} smaller items not shown" if left > 0 else ""))
+        self.set_visible_child_name("list")
 
 
 # ---------------- review & clean dialog ----------------
@@ -437,6 +534,8 @@ class Window(Adw.ApplicationWindow):
         for cat in E.CATS:
             self.pages[cat.key] = CategoryPage(self, cat)
             self.stack.add_named(self.pages[cat.key], cat.key)
+        self.usage = UsagePage(self)
+        self.stack.add_named(self.usage, "usage")
         self.stack.add_named(self.build_log(), "log")
 
         # content side
@@ -467,7 +566,8 @@ class Window(Adw.ApplicationWindow):
         self.side = Gtk.ListBox(css_classes=["navigation-sidebar"])
         self.side_sizes, self.side_rows = {}, {}
         entries = [("overview", "Overview", "go-home-symbolic"), "Clean",
-                   *((c.key, c.title, c.icon) for c in E.CATS), "History",
+                   *((c.key, c.title, c.icon) for c in E.CATS), "Explore",
+                   ("usage", "Disk Usage", "folder-symbolic"), "History",
                    ("log", "Activity Log", "document-open-recent-symbolic")]
         for e in entries:
             if isinstance(e, str):
@@ -643,12 +743,14 @@ class Window(Adw.ApplicationWindow):
     def navigate(self, key):
         self.stack.set_visible_child_name(key)
         cat = E.CAT.get(key)
-        self.title.set_title(cat.title if cat else ("Activity Log" if key == "log" else "Overview"))
+        self.title.set_title(cat.title if cat else {"log": "Activity Log", "usage": "Disk Usage"}.get(key, "Overview"))
         items = self.results.get(key, [])
         self.title.set_subtitle(f"{len(items)} items · {E.fmt_size(total(items))}" if cat and items else "")
-        self.action_bar.set_revealed(key != "log")
+        self.action_bar.set_revealed(key not in ("log", "usage"))
         if key == "log":
             self.refresh_log()
+        if key == "usage" and not self.usage.loading:
+            self.usage.open(E.HOME)
         self.split.set_show_content(True)
 
     # ----- scanning -----
@@ -733,6 +835,7 @@ class Window(Adw.ApplicationWindow):
             self.pages[key].populate(self.results[key], self.docker_status if key == "docker" else "")
         for iid in done_ids:
             self.selected.pop(iid, None)
+        self.usage.cache.clear()
         self.refresh_overview()
         self.update_selection()
         self.navigate(self.stack.get_visible_child_name())
@@ -749,6 +852,34 @@ class Window(Adw.ApplicationWindow):
             t.set_title(f"{msg}. Empty the Trash to free the space")
             t.set_button_label("Empty Trash")
             t.connect("button-clicked", lambda *_: self.empty_trash())
+        self.toasts.add_toast(t)
+
+    # ----- exclusions -----
+    def set_exclusions(self, paths):
+        self.settings["exclude"] = sorted(set(paths))
+        E.save_settings(self.settings)
+        for key in self.results:
+            self.results[key] = [it for it in self.results[key] if not E.excluded(it.path, self.settings["exclude"])]
+            self.pages[key].populate(self.results[key], self.docker_status if key == "docker" else "")
+        self.selected = {k: it for k, it in self.selected.items() if not E.excluded(it.path, self.settings["exclude"])}
+        self.refresh_overview()
+        self.update_selection()
+
+    def exclude(self, path):
+        before = list(self.settings["exclude"])
+        saved = ({k: list(v) for k, v in self.results.items()}, dict(self.selected))
+        self.set_exclusions(before + [path])
+        t = Adw.Toast(title=f"{E.tilde(path)} will always be skipped", timeout=6, use_markup=False, button_label="Undo")
+
+        def undo(*_):
+            self.settings["exclude"] = before
+            E.save_settings(self.settings)
+            self.results, self.selected = saved
+            for key, page in self.pages.items():
+                page.populate(self.results.get(key, []), self.docker_status if key == "docker" else "")
+            self.refresh_overview()
+            self.update_selection()
+        t.connect("button-clicked", undo)
         self.toasts.add_toast(t)
 
     # ----- misc -----
@@ -828,6 +959,44 @@ class Window(Adw.ApplicationWindow):
             spins[key] = r
             group.add(r)
         page.add(group)
+
+        skip = Adw.PreferencesGroup(title="Always skip",
+                                    description="Never shown in scans and never cleaned. You can also use the "
+                                                "skip button next to any item.")
+        add = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Add a folder", valign=Gtk.Align.CENTER,
+                         css_classes=["flat"])
+        skip.set_header_suffix(add)
+        rows = []
+
+        def fill():
+            for r in rows:
+                skip.remove(r)
+            rows.clear()
+            for p in self.settings["exclude"] or [None]:
+                r = arow(title=E.tilde(p) if p else "Nothing skipped yet")
+                if p:
+                    rm = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Stop skipping this",
+                                    valign=Gtk.Align.CENTER, css_classes=["flat", "circular"])
+                    rm.connect("clicked", lambda *_, q=p: (self.set_exclusions(
+                        [e for e in self.settings["exclude"] if e != q]), fill(),
+                        self.toast("Removed. Scan again to see what it holds.")))
+                    r.add_suffix(rm)
+                skip.add(r)
+                rows.append(r)
+
+        def pick(*_):
+            def done(d, res):
+                try:
+                    f = d.select_folder_finish(res)
+                except GLib.Error:
+                    return
+                self.set_exclusions(self.settings["exclude"] + [f.get_path()])
+                fill()
+            Gtk.FileDialog(title="Choose a folder to skip", initial_folder=Gio.File.new_for_path(E.HOME)).select_folder(
+                self, None, done)
+        add.connect("clicked", pick)
+        fill()
+        page.add(skip)
         dlg.add(page)
 
         def closed(*_):

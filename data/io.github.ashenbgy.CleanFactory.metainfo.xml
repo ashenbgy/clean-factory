@@ -14,26 +14,27 @@
       Every item gets a safety label, nothing is removed until you review it, and you can
       move things to the Trash instead of deleting them.
     </p>
-    <p>It looks for:</p>
+    <p>It finds:</p>
     <ul>
-      <li>App caches, thumbnails, crash reports, old temporary files, the APT cache and system logs</li>
-      <li>Package caches from npm, pip, Yarn, uv, pnpm, Bun, Gradle, Maven, Cargo and Flutter</li>
       <li>Dependency and build folders in old projects, such as node_modules, .venv, target and build, with the command to recreate them</li>
-      <li>Unused Docker images, stopped containers, volumes and build cache</li>
       <li>Large files, duplicate files and old downloads</li>
+      <li>Which folders take the most space, in a disk usage view you can browse</li>
     </ul>
     <p>
       Before cleaning, a risk check flags data used by open apps, files changed minutes ago and
-      personal files. A dry run shows exactly what would happen, and an activity log records every removal.
+      personal files. A dry run shows exactly what would happen, an activity log records every removal,
+      and you can tell it to always skip a file or folder.
     </p>
     <p>
-      The Snap Store version runs in a sandbox, so it cleans projects, large files, duplicates and
-      old downloads. For Docker, app and package caches, /tmp and system logs, install the full
-      version (.deb) from the project homepage.
+      The Snap Store version runs in a sandbox. The full version (.deb) from the project homepage also
+      cleans app caches, package caches from npm, pip, Gradle, Maven, Cargo and others, old snap versions,
+      temporary files, the APT cache, system logs and unused Docker data.
     </p>
   </description>
   <launchable type="desktop-id">io.github.ashenbgy.CleanFactory.desktop</launchable>
   <url type="homepage">https://github.com/ashenbgy/clean-factory</url>
+  <url type="bugtracker">https://github.com/ashenbgy/clean-factory/issues</url>
+  <url type="vcs-browser">https://github.com/ashenbgy/clean-factory</url>
   <icon type="stock">io.github.ashenbgy.CleanFactory</icon>
   <categories>
     <category>Utility</category>
@@ -60,6 +61,15 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.2.0" date="2026-12-07">
+      <description>
+        <ul>
+          <li>New Disk Usage view shows which folders take the most space</li>
+          <li>Always skip a file or folder, from its row or in Preferences</li>
+          <li>Full version: removes old snap versions that snapd keeps after updates</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-02">
       <description>
         <p>Snap Store version runs in a secure sandbox. Docker, system logs, the APT cache and /tmp cleanup are in the full version (.deb) on GitHub.</p>

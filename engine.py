@@ -2,7 +2,7 @@
 
 Self-check: python3 engine.py
 """
-import hashlib, json, os, re, shutil, stat, subprocess, time
+import hashlib, json, os, re, shlex, shutil, stat, subprocess, time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,7 +16,7 @@ FULL_VERSION_URL = "https://github.com/ashenbgy/clean-factory/releases"
 STATE_DIR = os.path.join(OWN_HOME, ".local/state/clean-factory")
 LOG_FILE = os.path.join(STATE_DIR, "activity.log")
 SETTINGS_FILE = os.path.join(OWN_HOME, ".config/clean-factory/settings.json")
-DEFAULTS = {"projects_root": HOME, "large_mb": 200, "downloads_days": 90, "project_idle_days": 30}
+DEFAULTS = {"projects_root": HOME, "large_mb": 200, "downloads_days": 90, "project_idle_days": 30, "exclude": []}
 
 SAFE, CAUTION, REVIEW = "safe", "caution", "review"
 DAY = 86400
@@ -31,7 +31,7 @@ class Cat:
 
 
 CATS = [
-    Cat("junk", "System Junk", "App caches, thumbnails, crash reports, old temp files, logs and Trash", "user-trash-symbolic"),
+    Cat("junk", "System Junk", "App caches, thumbnails, crash reports, old temp files, old snap versions, logs and Trash", "user-trash-symbolic"),
     Cat("packages", "Package Caches", "npm, pip, Yarn, uv, Gradle, Maven, Cargo and Flutter downloads", "package-x-generic-symbolic"),
     Cat("projects", "Old Projects", "Dependencies and build output your projects can recreate", "folder-documents-symbolic"),
     Cat("docker", "Docker", "Unused images, stopped containers, volumes and build cache", "network-server-symbolic"),
@@ -190,6 +190,14 @@ def scan_junk():
         if n > 1_000_000:
             items.append(Item("cmd:apt", "junk", "APT package cache", "Downloaded .deb installers. Needs your password",
                               SAFE, size=n, cmd=["pkexec", "apt-get", "clean"]))
+    old = _disabled_snaps(r.stdout) if shutil.which("snap") and (r := run(["snap", "list", "--all"])) else []
+    if old:
+        n = sum(os.path.getsize(f) for name, rev in old if os.path.exists(f := f"/var/lib/snapd/snaps/{name}_{rev}.snap"))
+        items.append(Item("cmd:snaps", "junk", "Old snap versions",
+                          f"{len(old)} older version{'s' if len(old) > 1 else ''} kept after updates. Needs your password",
+                          SAFE, size=n, hint="Removes: " + ", ".join(f"{n} (rev {r})" for n, r in old),
+                          cmd=["pkexec", "sh", "-c", " && ".join(
+                              f"snap remove {shlex.quote(n)} --revision={shlex.quote(r)}" for n, r in old)]))
     r = run(["journalctl", "--disk-usage"]) if shutil.which("journalctl") else None
     m = r and re.search(r"take up ([\d.]+)([KMGT])", r.stdout + r.stderr)
     if m:
@@ -198,6 +206,17 @@ def scan_junk():
             items.append(Item("cmd:journal", "junk", "System logs", "Keeps the newest 100 MB. Needs your password",
                               CAUTION, size=int(total - 100e6), cmd=["pkexec", "journalctl", "--vacuum-size=100M"]))
     return items
+
+
+def _disabled_snaps(text):
+    """(name, revision) of the old revisions in `snap list --all` output; snapd keeps them for rollback."""
+    out = []
+    for line in text.splitlines()[1:]:
+        f = line.split()
+        if len(f) >= 6 and "disabled" in f[-1].split(",") and re.fullmatch(r"[a-z0-9-]+", f[0]) \
+                and re.fullmatch(r"x?\d+", f[2]):
+            out.append((f[0], f[2]))
+    return out
 
 
 def scan_packages():
@@ -461,6 +480,21 @@ def scan_old_downloads(days=90):
     return items
 
 
+def excluded(path, exclude):
+    return bool(path) and any(path == e.rstrip("/") or path.startswith(e.rstrip("/") + "/") for e in exclude)
+
+
+def folder_sizes(path):
+    """[(bytes, child_path, is_dir)] for the direct children of path, biggest first, from one du pass."""
+    r = run(["du", "-abx", "--max-depth=1", "--", path], timeout=900)
+    out = []
+    for line in (r.stdout if r else "").splitlines():
+        size, _, p = line.partition("\t")
+        if p and p != path and size.isdigit():
+            out.append((int(size), p, os.path.isdir(p) and not os.path.islink(p)))
+    return sorted(out, reverse=True)
+
+
 # ---------------- scanning everything ----------------
 def measure(items):
     todo = [it for it in items if it.path and not it.size]
@@ -488,7 +522,8 @@ def scan_all(settings, progress=lambda text, found: None):
             else:
                 items = fn()
             measure(items)
-            items = [it for it in items if it.size > (512_000 if key == "junk" else 0)]
+            items = [it for it in items if it.size > (512_000 if key == "junk" else 0)
+                     and not excluded(it.path, settings.get("exclude", []))]
         except OSError:
             items = []
         items.sort(key=lambda it: -it.size)
@@ -694,6 +729,20 @@ if __name__ == "__main__":
 
     for bad in (HOME, os.path.join(HOME, ".ssh"), os.path.join(HOME, ".ssh/id_rsa"), "/etc/passwd", os.path.join(HOME, ".local")):
         assert verify(Item(bad, "x", "", "", SAFE, path=bad)) or not os.path.lexists(bad), bad
+    sample = ("Name  Version  Rev  Tracking  Publisher  Notes\n"
+              "core22  2024  1380  latest/stable  canonical**  base,disabled\n"
+              "core22  2024  1400  latest/stable  canonical**  base\n"
+              "code  1.9  x1  -  -  classic,disabled\n"
+              "firefox  130  4793  latest/stable  mozilla**  -\n")
+    assert _disabled_snaps(sample) == [("core22", "1380"), ("code", "x1")], _disabled_snaps(sample)
+    assert excluded("/h/a/b", ["/h/a"]) and excluded("/h/a", ["/h/a/"]) and not excluded("/h/ab", ["/h/a"])
+    assert not excluded(None, ["/h"]) and not excluded("/h/a", [])
+    with tempfile.TemporaryDirectory() as t:
+        os.makedirs(os.path.join(t, "big"))
+        open(os.path.join(t, "big", "x"), "w").write("x" * 50_000)
+        open(os.path.join(t, "small.txt"), "w").write("y" * 10)
+        fs = folder_sizes(t)
+        assert [os.path.basename(p) for _, p, _ in fs] == ["big", "small.txt"] and fs[0][2] and not fs[1][2], fs
     assert _docker_size("1.234GB (50%)") == 1_234_000_000 and _docker_size("0B") == 0
     assert fmt_size(6_990_000_000) == "7.0 GB" and fmt_size(512) == "512 bytes"
     print("engine self-check ok")
