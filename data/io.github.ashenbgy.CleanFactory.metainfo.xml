@@ -20,6 +20,7 @@
       <li>Large files, duplicate files and old downloads</li>
       <li>Which folders take the most space, in a disk usage view you can browse</li>
     </ul>
+    <p>It also shows a System Info page with your processor, memory, battery and drives, and speaks English or Sinhala.</p>
     <p>
       Before cleaning, a risk check flags data used by open apps, files changed minutes ago and
       personal files. A dry run shows exactly what would happen, an activity log records every removal,
@@ -28,7 +29,8 @@
     <p>
       The Snap Store version runs in a sandbox. The full version (.deb) from the project homepage also
       cleans app caches, package caches from npm, pip, Gradle, Maven, Cargo and others, old snap versions,
-      temporary files, the APT cache, system logs and unused Docker data.
+      temporary files, the APT cache, system logs and unused Docker data. It can also uninstall apps you no longer
+      use, turn startup apps on or off, and restore anything it moved to the Trash.
     </p>
   </description>
   <launchable type="desktop-id">io.github.ashenbgy.CleanFactory.desktop</launchable>
@@ -61,6 +63,17 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.3.0" date="2026-12-20">
+      <description>
+        <ul>
+          <li>New System Info page: processor, graphics, memory, battery and drives</li>
+          <li>Sinhala language. Choose it in Preferences, or it follows your system language</li>
+          <li>Full version: Installed Apps page to uninstall apps you no longer use</li>
+          <li>Full version: Startup Apps page to stop apps starting when you log in</li>
+          <li>Full version: Restore page and an Undo button to put trashed items back</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-12-07">
       <description>
         <ul>

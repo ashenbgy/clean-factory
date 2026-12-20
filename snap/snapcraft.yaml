@@ -1,6 +1,6 @@
 name: clean-factory
 title: Clean Factory
-version: '1.2.0'
+version: '1.3.0'
 base: core24
 grade: stable
 license: MIT
@@ -35,6 +35,7 @@ parts:
     organize:
       app.py: lib/clean-factory/app.py
       engine.py: lib/clean-factory/engine.py
+      si.py: lib/clean-factory/si.py
       snap/local/launcher.sh: bin/clean-factory
       data/io.github.ashenbgy.CleanFactory.desktop: usr/share/applications/io.github.ashenbgy.CleanFactory.desktop
       data/io.github.ashenbgy.CleanFactory.metainfo.xml: usr/share/metainfo/io.github.ashenbgy.CleanFactory.metainfo.xml

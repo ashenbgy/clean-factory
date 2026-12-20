@@ -37,6 +37,7 @@ Check the engine with `python3 engine.py` (runs in a temp folder and touches not
 |---|---|
 | `app.py` | The interface (GTK 4 + libadwaita) |
 | `engine.py` | Scanning, safety checks and removal, no GUI |
+| `si.py` | Sinhala translation |
 | `data/` | Desktop entry, AppStream metadata and app icon |
 | `snap/snapcraft.yaml` | Snap package recipe |
 | `snap/local/launcher.sh` | Starts the app inside the snap |
@@ -47,7 +48,9 @@ Check the engine with `python3 engine.py` (runs in a temp folder and touches not
 | | Snap Store (App Center) | `.deb` (GitHub Releases) |
 |---|---|---|
 | Projects, large files, duplicates, old downloads | ✅ | ✅ |
-| Disk Usage view, always-skip list | ✅ | ✅ |
+| Disk Usage view, always-skip list, System Info | ✅ | ✅ |
+| English and Sinhala (සිංහල) | ✅ | ✅ |
+| Installed Apps (uninstall), Startup Apps, Restore from Trash | ❌ sandbox | ✅ |
 | App and package caches (`~/.cache`, `~/.npm`…) | ❌ sandbox | ✅ |
 | `/tmp`, crash reports, APT cache, system logs, Trash, old snap versions | ❌ sandbox | ✅ |
 | Docker | ❌ sandbox | ✅ |
@@ -59,7 +62,7 @@ makes the engine skip what the sandbox can't reach.
 
 ```bash
 ./build-deb.sh                                   # creates clean-factory_<version>_all.deb
-sudo apt install ./clean-factory_1.2.0_all.deb
+sudo apt install ./clean-factory_1.3.0_all.deb
 ```
 
 Upload the `.deb` to a GitHub release at <https://github.com/ashenbgy/clean-factory/releases>.
@@ -69,7 +72,7 @@ Upload the `.deb` to a GitHub release at <https://github.com/ashenbgy/clean-fact
 ```bash
 sudo snap install snapcraft --classic
 sudo snap install lxd && sudo lxd init --auto && sudo usermod -aG lxd "$USER"   # then log out and in
-snapcraft pack                                   # creates clean-factory_1.2.0_amd64.snap
-sudo snap install --dangerous ./clean-factory_1.2.0_amd64.snap
-snapcraft upload --release=stable clean-factory_1.2.0_amd64.snap
+snapcraft pack                                   # creates clean-factory_1.3.0_amd64.snap
+sudo snap install --dangerous ./clean-factory_1.3.0_amd64.snap
+snapcraft upload --release=stable clean-factory_1.3.0_amd64.snap
 ```

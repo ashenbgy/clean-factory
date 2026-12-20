@@ -7,7 +7,7 @@ ID=io.github.ashenbgy.CleanFactory
 D=$(mktemp -d)/clean-factory_${VER}_all
 trap 'rm -rf "$(dirname "$D")"' EXIT
 
-install -Dm644 app.py engine.py -t "$D/usr/lib/clean-factory"
+install -Dm644 app.py engine.py si.py -t "$D/usr/lib/clean-factory"
 install -Dm644 data/$ID.desktop -t "$D/usr/share/applications"
 install -Dm644 data/$ID.metainfo.xml -t "$D/usr/share/metainfo"
 install -Dm644 data/icons/hicolor/scalable/apps/$ID.svg -t "$D/usr/share/icons/hicolor/scalable/apps"

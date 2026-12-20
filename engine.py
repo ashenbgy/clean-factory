@@ -2,7 +2,7 @@
 
 Self-check: python3 engine.py
 """
-import hashlib, json, os, re, shlex, shutil, stat, subprocess, time
+import glob, hashlib, json, os, re, shlex, shutil, stat, subprocess, time, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,7 +39,9 @@ CATS = [
     Cat("dupes", "Duplicates", "Files with identical contents. One copy is always kept", "edit-copy-symbolic"),
     Cat("downloads", "Old Downloads", "Downloads you haven't opened in a long time", "folder-download-symbolic"),
 ]
-CAT = {c.key: c for c in CATS}
+# Not junk: listed on its own page and never counted in "You can free up".
+APPS = Cat("apps", "Installed Apps", "Apps you may no longer use. Reinstall any time from App Center", "view-app-grid-symbolic")
+CAT = {c.key: c for c in CATS + [APPS]}
 
 
 @dataclass
@@ -495,6 +497,222 @@ def folder_sizes(path):
     return sorted(out, reverse=True)
 
 
+# ---------------- installed apps ----------------
+# Runtimes, bases and the store itself: other apps need them, so they are never offered for removal.
+SNAP_KEEP = re.compile(r"^(core\d*|bare|snapd.*|gnome-.*|kf[56]-.*|mesa-.*|gtk-common-themes|wine-platform-.*|qt[56]-.*|"
+                       r"snap-store|firmware-updater|prompting-client|clean-factory)$")
+
+
+def _last_used(dirs):
+    """Newest change inside an app's own data folders, or 0 if it was never opened."""
+    times = [os.stat(d).st_mtime for base in dirs if os.path.isdir(base)
+             for d in [base, *glob.glob(os.path.join(base, "*"))] if os.path.isdir(d)]
+    return max(times, default=0)
+
+
+def _app_item(iid, title, kind, size, last, cmd, hint, apps=()):
+    old = not last or time.time() - last > 90 * DAY
+    when = "Never opened" if not last else f"Last opened {time_ago(last)}"
+    return Item(iid, "apps", title, f"{kind} · {when}", CAUTION if old else REVIEW, size=size, cmd=cmd,
+                apps=apps, hint=hint)
+
+
+def _flatpak_size(text):
+    m = re.match(r"([\d.,]+)\s*([kMGT]?B)", text.replace("\xa0", " "))
+    return int(float(m.group(1).replace(",", ".")) * {"B": 1, "kB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}[m.group(2)]) if m else 0
+
+
+def scan_apps():
+    """Returns (items, status message or '')."""
+    if SANDBOX:
+        return [], f"Managing installed apps is only in the full version (.deb): {FULL_VERSION_URL}"
+    items = []
+    r = run(["snap", "list"]) if shutil.which("snap") else None
+    for line in (r.stdout.splitlines()[1:] if r and not r.returncode else []):
+        f = line.split()
+        if len(f) < 6 or SNAP_KEEP.match(f[0]) or {"base", "snapd", "core"} & set(f[-1].split(",")):
+            continue
+        size = sum(os.path.getsize(p) for p in glob.glob(f"/var/lib/snapd/snaps/{f[0]}_*.snap"))
+        items.append(_app_item(f"snap:{f[0]}", f[0], f"Snap {f[1]}", size,
+                               _last_used([os.path.join(HOME, "snap", f[0])]), ["pkexec", "snap", "remove", f[0]],
+                               "Reinstall from App Center. Your settings are kept as a snapshot for 31 days", (f[0],)))
+    r = run(["flatpak", "list", "--app", "--columns=application,name,size,installation"]) if shutil.which("flatpak") else None
+    for line in (r.stdout.splitlines() if r and not r.returncode else []):
+        f = line.split("\t")
+        if len(f) == 4:
+            items.append(_app_item(f"flatpak:{f[0]}", f[1] or f[0], "Flatpak", _flatpak_size(f[2]),
+                                   _last_used([os.path.join(HOME, ".var/app", f[0])]),
+                                   ["flatpak", "uninstall", "-y", "--noninteractive", f"--{f[3]}", f[0]],
+                                   "Reinstall from App Center or Flathub. Your settings in ~/.var/app stay"))
+    items.sort(key=lambda it: -it.size)
+    return items, ""
+
+
+# ---------------- startup apps ----------------
+AUTOSTART_USER = os.path.join(HOME, ".config/autostart")
+AUTOSTART_SYSTEM = ["/etc/xdg/autostart"]
+
+
+def _desktop_entry(path):
+    keys, inside = {}, False
+    try:
+        for line in open(path, encoding="utf-8", errors="replace"):
+            line = line.strip()
+            if line.startswith("["):
+                inside = line == "[Desktop Entry]"
+            elif inside and "=" in line:
+                k, v = line.split("=", 1)
+                keys.setdefault(k.strip(), v.strip())
+    except OSError:
+        pass
+    return keys
+
+
+def autostart_entries(user_dir=None, system_dirs=None):
+    """Apps that start when you log in: [{id, name, comment, exec, enabled, system}]. Your own copy in
+    ~/.config/autostart overrides the system one, which is how GNOME's own startup settings work."""
+    user_dir = user_dir or AUTOSTART_USER
+    desktops = set(os.environ.get("XDG_CURRENT_DESKTOP", "GNOME").split(":"))
+    found, system_names = {}, set()
+    for d in [*(system_dirs or AUTOSTART_SYSTEM), user_dir]:  # user last, so it wins
+        for path in sorted(glob.glob(os.path.join(d, "*.desktop"))):
+            found[os.path.basename(path)] = path
+            if d != user_dir:
+                system_names.add(os.path.basename(path))
+    out = []
+    for name, path in found.items():
+        k = _desktop_entry(path)
+        system = name in system_names
+        only, never = set(filter(None, k.get("OnlyShowIn", "").split(";"))), set(filter(None, k.get("NotShowIn", "").split(";")))
+        if (only and not only & desktops) or never & desktops:
+            continue
+        if system and path != os.path.join(user_dir, name) and k.get("NoDisplay") == "true":  # desktop internals
+            continue
+        out.append({"id": name, "name": k.get("Name", name), "comment": k.get("Comment", ""), "exec": k.get("Exec", ""),
+                    "enabled": k.get("Hidden") != "true" and k.get("X-GNOME-Autostart-enabled") != "false",
+                    "system": system, "path": path})
+    return sorted(out, key=lambda e: e["name"].lower())
+
+
+def set_autostart(entry, on, user_dir=None):
+    """Turn a startup app on or off by writing your own copy, so system files are never touched."""
+    user_dir = user_dir or AUTOSTART_USER
+    dst = os.path.join(user_dir, entry["id"])
+    os.makedirs(user_dir, exist_ok=True)
+    lines = open(entry["path"] if not os.path.exists(dst) else dst, encoding="utf-8", errors="replace").read().splitlines()
+    want = {"Hidden": "false" if on else "true", "X-GNOME-Autostart-enabled": "true" if on else "false"}
+    out, inside, done = [], False, set()
+    for line in lines:
+        if line.strip().startswith("["):
+            if inside:
+                out += [f"{k}={v}" for k, v in want.items() if k not in done]
+                done = set(want)
+            inside = line.strip() == "[Desktop Entry]"
+        elif inside and line.split("=", 1)[0].strip() in want:
+            k = line.split("=", 1)[0].strip()
+            line, _ = f"{k}={want[k]}", done.add(k)
+        out.append(line)
+    if inside:
+        out += [f"{k}={v}" for k, v in want.items() if k not in done]
+    with open(dst, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+    log_note(f"STARTUP   {'on ' if on else 'off'}  {entry['name']}")
+
+
+# ---------------- restore from Trash ----------------
+TRASH_DIR = os.path.join(HOME, ".local/share/Trash")
+
+
+def trash_items(trash=None):
+    """Items in your Trash, newest first: [{name, orig, deleted, size, file, info}]."""
+    trash = trash or TRASH_DIR
+    out = []
+    for info in glob.glob(os.path.join(trash, "info", "*.trashinfo")):
+        k = {}
+        try:
+            for line in open(info, encoding="utf-8", errors="replace"):
+                if "=" in line:
+                    a, b = line.strip().split("=", 1)
+                    k[a] = b
+        except OSError:
+            continue
+        name = os.path.basename(info)[:-len(".trashinfo")]
+        f = os.path.join(trash, "files", name)
+        if "Path" not in k or not os.path.lexists(f):
+            continue
+        try:
+            when = time.mktime(time.strptime(k.get("DeletionDate", ""), "%Y-%m-%dT%H:%M:%S"))
+        except ValueError:
+            when = 0
+        orig = urllib.parse.unquote(k["Path"])
+        out.append({"name": os.path.basename(orig), "orig": orig if orig.startswith("/") else os.path.join(HOME, orig),
+                    "deleted": when, "file": f, "info": info})
+    return sorted(out, key=lambda e: -e["deleted"])
+
+
+def restore(entry):
+    """Move a Trash item back where it was. Returns None, or why it couldn't."""
+    if os.path.lexists(entry["orig"]):
+        return "Something else is already in its old place"
+    try:
+        os.makedirs(os.path.dirname(entry["orig"]), exist_ok=True)
+        os.rename(entry["file"], entry["orig"])
+        os.remove(entry["info"])
+    except OSError as e:
+        return e.strerror or "Couldn't restore"
+    log_note(f"RESTORE   {entry['orig']}")
+    return None
+
+
+# ---------------- system info ----------------
+def _read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def system_info():
+    """Everything the System page shows, read from /proc, /sys and a few tools. Missing parts are left out."""
+    osr = _read("/var/lib/snapd/hostfs/etc/os-release") if SANDBOX else ""
+    osr = osr or _read("/etc/os-release")
+    pretty = re.search(r'^PRETTY_NAME="?([^"\n]*)', osr, re.M)
+    mem = {k: int(v) * 1024 for k, v in re.findall(r"^(\w+):\s+(\d+) kB", _read("/proc/meminfo"), re.M)}
+    cpu = re.search(r"^model name\s*:\s*(.*)$", _read("/proc/cpuinfo"), re.M)
+    up = _read("/proc/uptime").split()
+    info = {"os": pretty.group(1) if pretty else "Linux", "kernel": os.uname().release, "host": os.uname().nodename,
+            "cpu": cpu.group(1).strip() if cpu else os.uname().machine, "cores": os.cpu_count() or 1,
+            "load": os.getloadavg()[0], "uptime": float(up[0]) if up else 0,
+            "mem_total": mem.get("MemTotal", 0), "mem_avail": mem.get("MemAvailable", 0),
+            "swap_total": mem.get("SwapTotal", 0), "swap_free": mem.get("SwapFree", 0), "gpus": [], "disks": [],
+            "battery": None}
+    r = run(["lspci"], 10) if shutil.which("lspci") else None
+    info["gpus"] = [l.split(": ", 1)[1] for l in (r.stdout.splitlines() if r else [])
+                    if re.search(r"VGA|3D controller|Display controller", l) and ": " in l]
+    seen = set()
+    for line in _read("/proc/mounts").splitlines():
+        dev, mnt, fs = (line.split() + ["", "", ""])[:3]
+        mnt = mnt.replace("\\040", " ")
+        if dev.startswith("/dev/") and fs in ("ext4", "btrfs", "xfs", "vfat", "exfat", "ntfs", "ntfs3", "f2fs") \
+                and dev not in seen and not mnt.startswith(("/snap/", "/var/snap/", "/boot/efi")):
+            seen.add(dev)
+            try:
+                du_ = shutil.disk_usage(mnt)
+                info["disks"].append({"mount": mnt, "dev": dev, "fs": fs, "total": du_.total, "used": du_.used})
+            except OSError:
+                pass
+    if not info["disks"]:
+        du_ = shutil.disk_usage(HOME)
+        info["disks"].append({"mount": HOME, "dev": "", "fs": "", "total": du_.total, "used": du_.used})
+    for bat in sorted(glob.glob("/sys/class/power_supply/BAT*")):
+        cap = _read(os.path.join(bat, "capacity")).strip()
+        if cap.isdigit():
+            info["battery"] = (int(cap), _read(os.path.join(bat, "status")).strip())
+            break
+    return info
+
+
 # ---------------- scanning everything ----------------
 def measure(items):
     todo = [it for it in items if it.path and not it.size]
@@ -743,6 +961,37 @@ if __name__ == "__main__":
         open(os.path.join(t, "small.txt"), "w").write("y" * 10)
         fs = folder_sizes(t)
         assert [os.path.basename(p) for _, p, _ in fs] == ["big", "small.txt"] and fs[0][2] and not fs[1][2], fs
+    with tempfile.TemporaryDirectory() as t:   # startup apps: turn off, back on, system file untouched
+        sysd, user = os.path.join(t, "sys"), os.path.join(t, "user")
+        os.makedirs(sysd)
+        open(os.path.join(sysd, "a.desktop"), "w").write("[Desktop Entry]\nName=Alpha\nExec=alpha\n[Desktop Action x]\nName=X\n")
+        open(os.path.join(sysd, "b.desktop"), "w").write("[Desktop Entry]\nName=Hidden part\nNoDisplay=true\n")
+        open(os.path.join(sysd, "k.desktop"), "w").write("[Desktop Entry]\nName=KDE only\nOnlyShowIn=KDE;\n")
+        es = autostart_entries(user, [sysd])
+        assert [e["name"] for e in es] == ["Alpha"] and es[0]["enabled"] and es[0]["system"], es
+        set_autostart(es[0], False, user)
+        es = autostart_entries(user, [sysd])
+        assert not es[0]["enabled"] and es[0]["path"].startswith(user), es
+        assert "Hidden" not in open(os.path.join(sysd, "a.desktop")).read()
+        assert open(es[0]["path"]).read().count("Hidden=") == 1 and "[Desktop Action x]" in open(es[0]["path"]).read()
+        set_autostart(es[0], True, user)
+        assert autostart_entries(user, [sysd])[0]["enabled"]
+    with tempfile.TemporaryDirectory() as t:   # restore from Trash, and refuse to overwrite
+        tr = os.path.join(t, "Trash")
+        os.makedirs(os.path.join(tr, "files")); os.makedirs(os.path.join(tr, "info"))
+        orig = os.path.join(t, "docs", "my file.txt")
+        open(os.path.join(tr, "files", "my file.txt"), "w").write("hi")
+        open(os.path.join(tr, "info", "my file.txt.trashinfo"), "w").write(
+            f"[Trash Info]\nPath={urllib.parse.quote(orig)}\nDeletionDate=2026-12-20T10:00:00\n")
+        (e,) = trash_items(tr)
+        assert e["orig"] == orig and e["name"] == "my file.txt" and e["deleted"] > 0, e
+        assert restore(e) is None and open(orig).read() == "hi" and not trash_items(tr)
+        os.makedirs(os.path.join(tr, "files", "x")); open(os.path.join(tr, "info", "x.trashinfo"), "w").write(
+            f"[Trash Info]\nPath={urllib.parse.quote(orig)}\nDeletionDate=2026-12-20T11:00:00\n")
+        assert restore(trash_items(tr)[0]) and os.path.isdir(os.path.join(tr, "files", "x"))
+    assert _flatpak_size("1.2\xa0GB") == 1_200_000_000 and _flatpak_size("812,5 MB") == 812_500_000
+    si = system_info()
+    assert si["mem_total"] > 0 and si["cores"] >= 1 and si["disks"], si
     assert _docker_size("1.234GB (50%)") == 1_234_000_000 and _docker_size("0B") == 0
     assert fmt_size(6_990_000_000) == "7.0 GB" and fmt_size(512) == "512 bytes"
     print("engine self-check ok")

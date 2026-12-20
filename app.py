@@ -25,6 +25,9 @@ if os.environ.get("SNAP_NAME") == "clean-factory":
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine as E
+import si
+from si import _
+si.set_language(E.load_settings().get("language", "auto"))
 
 CSS = b"""
 .badge { border-radius: 999px; padding: 2px 10px; font-size: 0.78em; font-weight: 700; }
@@ -49,12 +52,12 @@ SAFETY_TEXT = {E.SAFE: ("Safe", "Rebuilt automatically. Ticked for you"),
                E.REVIEW: ("Review", "Could be personal. Check each item")}
 PAGE_CHUNK = 150
 APP_ID = "io.github.ashenbgy.CleanFactory"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def label(text="", css=(), **kw):
-    lb = Gtk.Label(label=text, **kw)
+    lb = Gtk.Label(label=_(text), **kw)
     for c in css:
         lb.add_css_class(c)
     return lb
@@ -74,7 +77,7 @@ def badge(safety):
 
 
 def button(text, cb, css=(), **kw):
-    b = Gtk.Button(label=text, **kw)
+    b = Gtk.Button(label=_(text), **kw)
     for c in css:
         b.add_css_class(c)
     b.connect("clicked", lambda *_: cb())
@@ -138,12 +141,12 @@ class CategoryPage(Gtk.Stack):
         super().__init__(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.win, self.cat, self.items, self.view, self.checks, self.shown = win, cat, [], [], {}, 0
 
-        self.add_named(Adw.StatusPage(icon_name=cat.icon, title=cat.title,
-                                      description="Run a scan to see what can be cleaned here.",
+        self.add_named(Adw.StatusPage(icon_name=cat.icon, title=_(cat.title),
+                                      description=_("Run a scan to see what can be cleaned here."),
                                       child=button("Start Scan", win.start_scan, ("pill", "suggested-action"),
                                                    halign=Gtk.Align.CENTER)), "noscan")
-        self.empty = Adw.StatusPage(icon_name="emblem-ok-symbolic", title="All clean",
-                                    description="Nothing to clean in this category.")
+        self.empty = Adw.StatusPage(icon_name="emblem-ok-symbolic", title=_("All clean"),
+                                    description=_("Nothing to clean in this category."))
         self.add_named(self.empty, "empty")
 
         body = vbox(18, margin_top=24, margin_bottom=32, margin_start=24, margin_end=24)
@@ -153,7 +156,7 @@ class CategoryPage(Gtk.Stack):
         titles.append(label(cat.desc, ("dim-label",), xalign=0, wrap=True))
         head.append(titles)
         if cat.key == "projects":
-            self.folder_btn = Gtk.Button(valign=Gtk.Align.CENTER, tooltip_text="Choose which folder to search for projects")
+            self.folder_btn = Gtk.Button(valign=Gtk.Align.CENTER, tooltip_text=_("Choose which folder to search for projects"))
             self.folder_btn.add_css_class("pill")
             self.folder_btn.connect("clicked", lambda *_: win.choose_projects_folder())
             head.append(self.folder_btn)
@@ -162,21 +165,21 @@ class CategoryPage(Gtk.Stack):
         bar = hbox(8)
         self.summary = label("", ("heading", "numeric"), xalign=0, hexpand=True)
         bar.append(self.summary)
-        self.search = Gtk.SearchEntry(placeholder_text="Search", width_chars=16, valign=Gtk.Align.CENTER)
+        self.search = Gtk.SearchEntry(placeholder_text=_("Search"), width_chars=16, valign=Gtk.Align.CENTER)
         self.search.connect("search-changed", lambda *_: self.apply_filter())
         bar.append(self.search)
         sel = hbox(0, css_classes=["linked"])
         for text, pick in (("Select Safe", lambda it: it.safety == E.SAFE),
                            ("Select All", lambda it: True), ("Select None", None)):
             sel.append(button(text, lambda p=pick: win.bulk_select(self.view, p),
-                              tooltip_text="Applies to the items matching your search"))
+                              tooltip_text=_("Applies to the items matching your search")))
         bar.append(sel)
         body.append(bar)
 
         self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"])
         body.append(self.listbox)
-        self.no_match = Adw.StatusPage(icon_name="system-search-symbolic", title="No matches",
-                                       description="Try a different search.", css_classes=["compact"])
+        self.no_match = Adw.StatusPage(icon_name="system-search-symbolic", title=_("No matches"),
+                                       description=_("Try a different search."), css_classes=["compact"])
         body.append(self.no_match)
         self.more = button("", self.show_more, ("pill",), halign=Gtk.Align.CENTER)
         body.append(self.more)
@@ -187,18 +190,18 @@ class CategoryPage(Gtk.Stack):
 
     def refresh_folder_label(self):
         if self.cat.key == "projects":
-            self.folder_btn.set_label(f"Folder: {E.tilde(self.win.settings['projects_root'])}")
+            self.folder_btn.set_label(_(f"Folder: {E.tilde(self.win.settings['projects_root'])}"))
 
     def populate(self, items, status=""):
         self.items = items
         if status:
             self.empty.set_icon_name(self.cat.icon)
-            self.empty.set_title(f"{self.cat.title} unavailable")
-            self.empty.set_description(status)
+            self.empty.set_title(_(f"{self.cat.title} unavailable"))
+            self.empty.set_description(_(status))
         else:
             self.empty.set_icon_name("emblem-ok-symbolic")
-            self.empty.set_title("All clean")
-            self.empty.set_description("Nothing to clean in this category.")
+            self.empty.set_title(_("All clean"))
+            self.empty.set_description(_("Nothing to clean in this category."))
         self.apply_filter()
         self.set_visible_child_name("list" if items else "empty")
 
@@ -210,8 +213,8 @@ class CategoryPage(Gtk.Stack):
         while (row := self.listbox.get_first_child()):
             self.listbox.remove(row)
         n, size = len(self.view), E.fmt_size(total(self.view))
-        self.summary.set_label(f"{n} of {len(self.items)} items · {size}" if q else
-                               f"{n} item{'s' if n != 1 else ''} · {size}")
+        self.summary.set_label(_(f"{n} of {len(self.items)} items · {size}" if q else
+                                 f"{n} item{'s' if n != 1 else ''} · {size}"))
         self.listbox.set_visible(bool(self.view))
         self.no_match.set_visible(not self.view)
         self.show_more()
@@ -222,10 +225,10 @@ class CategoryPage(Gtk.Stack):
         self.shown = min(len(self.view), self.shown + PAGE_CHUNK)
         left = len(self.view) - self.shown
         self.more.set_visible(left > 0)
-        self.more.set_label(f"Show {min(left, PAGE_CHUNK)} more of {left} smaller items")
+        self.more.set_label(_(f"Show {min(left, PAGE_CHUNK)} more of {left} smaller items"))
 
     def make_row(self, it):
-        row = arow(title=it.title, subtitle=it.subtitle + (f"\n{it.hint}" if it.hint else ""),
+        row = arow(title=_(it.title), subtitle=_(it.subtitle) + (f"\n{_(it.hint)}" if it.hint else ""),
                             use_markup=False, subtitle_lines=3, title_lines=1)
         check = Gtk.CheckButton(valign=Gtk.Align.CENTER, active=it.id in self.win.selected)
         check.connect("toggled", lambda c: self.win.set_selected(it, c.get_active()))
@@ -235,12 +238,12 @@ class CategoryPage(Gtk.Stack):
         row.add_suffix(badge(it.safety))
         row.add_suffix(label(E.fmt_size(it.size), ("numeric", "dim-label"), width_chars=9, xalign=1))
         if it.path:
-            b = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Show in Files",
+            b = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER, tooltip_text=_("Show in Files"),
                            css_classes=["flat", "circular"])
             b.connect("clicked", lambda *_: self.win.reveal(it.path))
             row.add_suffix(b)
             skip = Gtk.Button(icon_name="action-unavailable-symbolic", valign=Gtk.Align.CENTER,
-                              tooltip_text="Always skip this (add to excluded folders)", css_classes=["flat", "circular"])
+                              tooltip_text=_("Always skip this (add to excluded folders)"), css_classes=["flat", "circular"])
             skip.connect("clicked", lambda *_: self.win.exclude(it.path))
             row.add_suffix(skip)
         return row
@@ -268,14 +271,14 @@ class UsagePage(Gtk.Stack):
                             ("dim-label",), xalign=0, wrap=True))
         body.append(titles)
         bar = hbox(8)
-        self.up = Gtk.Button(icon_name="go-up-symbolic", tooltip_text="Up one folder", valign=Gtk.Align.CENTER)
+        self.up = Gtk.Button(icon_name="go-up-symbolic", tooltip_text=_("Up one folder"), valign=Gtk.Align.CENTER)
         self.up.connect("clicked", lambda *_: self.open(os.path.dirname(self.path)))
         bar.append(self.up)
         self.where = label("", ("heading",), xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.START)
         bar.append(self.where)
         bar.append(button("Show in Files", lambda: Gtk.FileLauncher.new(Gio.File.new_for_path(self.path)).launch(
             self.win, None, None), ("pill",)))
-        refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Measure again", valign=Gtk.Align.CENTER)
+        refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text=_("Measure again"), valign=Gtk.Align.CENTER)
         refresh.connect("clicked", lambda *_: (self.cache.clear(), self.open(self.path)))
         bar.append(refresh)
         body.append(bar)
@@ -303,7 +306,7 @@ class UsagePage(Gtk.Stack):
         self.up.set_sensitive(path != E.HOME)
         if path in self.cache:
             return self.show(path, self.cache[path])
-        self.busy_label.set_label(f"Measuring {E.tilde(path)}…")
+        self.busy_label.set_label(_(f"Measuring {E.tilde(path)}…"))
         self.set_visible_child_name("busy")
 
         def work():
@@ -320,7 +323,7 @@ class UsagePage(Gtk.Stack):
         whole = max(1, sum(n for n, _, _ in entries))
         for n, p, is_dir in entries[:self.LIMIT]:
             pct = 100 * n / whole
-            row = arow(title=os.path.basename(p), subtitle=f"{pct:.0f}% of this folder" if pct >= 1 else "Less than 1%",
+            row = arow(title=os.path.basename(p), subtitle=_(f"{pct:.0f}% of this folder" if pct >= 1 else "Less than 1%"),
                        activatable=is_dir)
             row.dir = p if is_dir else None
             row.add_prefix(Gtk.Image(icon_name="folder-symbolic" if is_dir else "text-x-generic-symbolic"))
@@ -331,22 +334,209 @@ class UsagePage(Gtk.Stack):
             if is_dir:
                 row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
             else:
-                b = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Show in Files",
+                b = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER, tooltip_text=_("Show in Files"),
                                css_classes=["flat", "circular"])
                 b.connect("clicked", lambda *_, q=p: self.win.reveal(q))
                 row.add_suffix(b)
             self.listbox.append(row)
         self.listbox.set_visible(bool(entries))
         left = len(entries) - self.LIMIT
-        self.note.set_label("This folder is empty, or Clean Factory can't read it." if not entries else
-                            f"{E.fmt_size(whole)} in all" + (f" · {left} smaller items not shown" if left > 0 else ""))
+        self.note.set_label(_("This folder is empty, or Clean Factory can't read it." if not entries else
+                              f"{E.fmt_size(whole)} in all" + (f" · {left} smaller items not shown" if left > 0 else "")))
         self.set_visible_child_name("list")
+
+
+def scaffold(title, desc, *suffixes):
+    """Standard page: big title and description, optional header buttons. Returns (scrolled page, body box)."""
+    body = vbox(18, margin_top=24, margin_bottom=32, margin_start=24, margin_end=24)
+    head = hbox(8)
+    titles = vbox(4, hexpand=True)
+    titles.append(label(title, ("title-1",), xalign=0))
+    titles.append(label(desc, ("dim-label",), xalign=0, wrap=True))
+    head.append(titles)
+    for w in suffixes:
+        w.set_valign(Gtk.Align.CENTER)
+        head.append(w)
+    body.append(head)
+    clamp = Adw.Clamp(maximum_size=920, tightening_threshold=700, child=body)
+    return Gtk.ScrolledWindow(child=clamp, hscrollbar_policy=Gtk.PolicyType.NEVER), body
+
+
+def full_version_page(icon, title):
+    return Adw.StatusPage(icon_name=icon, title=_(f"{_(title)} is in the full version"),
+                          description=_("The Snap Store version runs in a sandbox and can't reach this. "
+                                        f"Get the full version (.deb) from {E.FULL_VERSION_URL}"))
+
+
+def usage_bar(fraction):
+    bar = Gtk.ProgressBar(fraction=max(0.0, min(1.0, fraction)), valign=Gtk.Align.CENTER, css_classes=["usage"])
+    bar.set_size_request(160, -1)
+    return bar
+
+
+class StartupPage(Gtk.Stack):
+    """Apps that start when you log in. Switching one off writes your own copy in ~/.config/autostart."""
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        if E.SANDBOX:
+            self.add_named(full_version_page("system-run-symbolic", "Startup Apps"), "sandbox")
+            return
+        page, body = scaffold("Startup Apps", "Apps that start by themselves when you log in. Turning one off makes "
+                              "login faster. Nothing is uninstalled, and you can turn it back on any time.",
+                              button("Open Folder", lambda: (os.makedirs(E.AUTOSTART_USER, exist_ok=True),
+                                     self.win.open_uri(Gio.File.new_for_path(E.AUTOSTART_USER).get_uri())), ("pill",)))
+        self.group = Adw.PreferencesGroup()
+        body.append(self.group)
+        self.rows = []
+        self.add_named(page, "list")
+
+    def refresh(self):
+        if E.SANDBOX:
+            return
+        for r in self.rows:
+            self.group.remove(r)
+        self.rows = []
+        entries = E.autostart_entries()
+        for e in entries:
+            r = Adw.SwitchRow(title=e["name"], subtitle=e["comment"] or e["exec"], use_markup=False, subtitle_lines=2)
+            r.set_active(e["enabled"])
+            if e["system"]:
+                r.add_prefix(badge(E.CAUTION))
+                r.set_tooltip_text(_("Comes with Ubuntu or a system package. Turn off only if you know you don't need it"))
+            r.connect("notify::active", lambda row, _p, e=e: self.toggle(e, row))
+            self.group.add(r)
+            self.rows.append(r)
+        if not entries:
+            r = arow(title=_("No startup apps"), subtitle=_("Nothing starts by itself when you log in."))
+            self.group.add(r)
+            self.rows.append(r)
+        self.group.set_description(_(f"{sum(e['enabled'] for e in entries)} of {len(entries)} turned on. "
+                                     "Caution means it came with Ubuntu or a system package.") if entries else None)
+
+    def toggle(self, e, row):
+        try:
+            E.set_autostart(e, row.get_active())
+            self.win.toast(f"{e['name']} will {'start' if row.get_active() else 'no longer start'} when you log in")
+        except OSError as err:
+            self.win.toast(f"Couldn't change {e['name']}: {err.strerror}")
+        self.refresh()
+
+
+class RestorePage(Gtk.Stack):
+    """Everything in your Trash, newest first, with a Restore button that puts it back where it was."""
+    LIMIT = 300
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        if E.SANDBOX:
+            self.add_named(full_version_page("edit-undo-symbolic", "Restore"), "sandbox")
+            return
+        page, body = scaffold("Restore", "Put things you moved to the Trash back where they were. Items deleted "
+                              "permanently can't be restored.",
+                              button("Open Trash", lambda: self.win.open_uri("trash:///"), ("pill",)),
+                              button("Empty Trash", lambda: self.win.empty_trash(), ("pill", "destructive-action")))
+        self.group = Adw.PreferencesGroup()
+        body.append(self.group)
+        self.rows = []
+        self.add_named(page, "list")
+        self.add_named(Adw.StatusPage(icon_name="user-trash-symbolic", title=_("Trash is empty"),
+                                      description=_("There's nothing to restore.")), "empty")
+
+    def refresh(self):
+        if E.SANDBOX:
+            return
+        for r in self.rows:
+            self.group.remove(r)
+        self.rows = []
+        entries = E.trash_items()
+        for e in entries[:self.LIMIT]:
+            r = arow(title=e["name"], subtitle=_(f"From {E.tilde(os.path.dirname(e['orig']))}"
+                                                 + (f" · moved to the Trash {E.time_ago(e['deleted'])}" if e["deleted"] else "")))
+            r.add_suffix(button("Restore", lambda e=e: self.restore([e]), ("flat",), valign=Gtk.Align.CENTER))
+            self.group.add(r)
+            self.rows.append(r)
+        more = len(entries) - self.LIMIT
+        self.group.set_description(_(f"{len(entries)} item{'s' if len(entries) != 1 else ''} in the Trash"
+                                     + (f" · showing the newest {self.LIMIT}" if more > 0 else "")))
+        self.set_visible_child_name("list" if entries else "empty")
+
+    def restore(self, entries):
+        errors = [(e, why) for e in entries if (why := E.restore(e))]
+        ok = len(entries) - len(errors)
+        if errors:
+            self.win.toast(f"{errors[0][0]['name']}: {_(errors[0][1])}" if len(entries) == 1 else
+                           f"Restored {ok}, {len(errors)} couldn't be restored")
+        else:
+            self.win.toast(f"Restored {entries[0]['name'] if ok == 1 else f'{ok} items'}. Scan again to update the lists")
+        self.refresh()
+
+
+class SystemPage(Gtk.Stack):
+    """Read-only overview of the computer: system, processor, graphics, memory, battery and drives."""
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        page, self.body = scaffold("System Info", "Your computer at a glance. Nothing is changed here.")
+        self.groups = []
+        self.add_named(page, "list")
+
+    def refresh(self):
+        threading.Thread(target=lambda: GLib.idle_add(self.show, E.system_info()), daemon=True).start()
+
+    def show(self, si):
+        for g in self.groups:
+            self.body.remove(g)
+        self.groups = []
+
+        def group(title, rows):
+            g = Adw.PreferencesGroup(title=_(title))
+            for r in rows:
+                g.add(r)
+            self.body.append(g)
+            self.groups.append(g)
+
+        def row(title, subtitle, icon, bar=None):
+            r = arow(title=_(title), subtitle=_(subtitle), subtitle_lines=2)
+            r.add_prefix(Gtk.Image(icon_name=icon))
+            if bar is not None:
+                r.add_suffix(usage_bar(bar))
+            return r
+
+        up = int(si["uptime"])
+        uptime = f"{up // 86400} d {up % 86400 // 3600} h" if up >= 86400 else f"{up // 3600} h {up % 3600 // 60} min"
+        group("System", [row(si["os"], f"{si['host']} · Linux {si['kernel']}", "computer-symbolic"),
+                         row("Running for", uptime, "alarm-symbolic")])
+        hw = [row("Processor", f"{si['cpu']} · {si['cores']} threads · load {si['load']:.2f}", "system-run-symbolic",
+                  min(1.0, si["load"] / si["cores"]))]
+        for gpu in si["gpus"]:
+            hw.append(row("Graphics", gpu, "video-display-symbolic"))
+        used = si["mem_total"] - si["mem_avail"]
+        hw.append(row("Memory", f"{E.fmt_size(used)} of {E.fmt_size(si['mem_total'])} in use",
+                      "media-flash-symbolic", used / si["mem_total"] if si["mem_total"] else 0))
+        if si["swap_total"]:
+            su = si["swap_total"] - si["swap_free"]
+            hw.append(row("Swap", f"{E.fmt_size(su)} of {E.fmt_size(si['swap_total'])} in use",
+                          "media-flash-symbolic", su / si["swap_total"]))
+        if si["battery"]:
+            pct, state = si["battery"]
+            hw.append(row("Battery", f"{pct}% · {state}", "battery-symbolic", pct / 100))
+        group("Hardware", hw)
+        disks = []
+        for d in si["disks"]:
+            sub = f"{E.fmt_size(d['used'])} of {E.fmt_size(d['total'])} used, {E.fmt_size(d['total'] - d['used'])} free"
+            sub += f" · {d['fs']} · {d['dev']}" if d["dev"] else ""
+            disks.append(row(E.tilde(d["mount"]) if d["mount"] != "/" else "System drive (/)", sub,
+                             "drive-harddisk-symbolic", d["used"] / d["total"] if d["total"] else 0))
+        group("Storage", disks)
+        return False
 
 
 # ---------------- review & clean dialog ----------------
 class ReviewDialog(Adw.Dialog):
     def __init__(self, win, items):
-        super().__init__(title="Review & Clean", content_width=660, content_height=680)
+        super().__init__(title=_("Review & Clean"), content_width=660, content_height=680)
         self.win, self.items, self.flagged = win, items, {}
         has_files = any(it.path for it in items)
 
@@ -360,27 +550,29 @@ class ReviewDialog(Adw.Dialog):
                           ("title-1", "numeric"), xalign=0))
         page.append(label("Nothing changes until you choose an option below.", ("dim-label",), xalign=0))
 
-        self.risk_group = Adw.PreferencesGroup(title="Risk check")
-        self.risk_wait = arow(title="Checking for open apps and recent changes…", use_markup=False)
+        self.risk_group = Adw.PreferencesGroup(title=_("Risk check"))
+        self.risk_wait = arow(title=_("Checking for open apps and recent changes…"), use_markup=False)
         self.risk_wait.add_prefix(Gtk.Spinner(spinning=True))
         self.risk_group.add(self.risk_wait)
         page.append(self.risk_group)
 
-        group = Adw.PreferencesGroup(title="What will be cleaned")
+        group = Adw.PreferencesGroup(title=_("What will be cleaned"))
         for it in items[:60]:
-            r = arow(title=it.title, subtitle=it.hint or it.subtitle, use_markup=False, subtitle_lines=2)
+            r = arow(title=_(it.title), subtitle=_(it.hint or it.subtitle), use_markup=False, subtitle_lines=2)
             r.add_suffix(badge(it.safety))
             r.add_suffix(label(E.fmt_size(it.size), ("numeric", "dim-label"), width_chars=9, xalign=1))
             group.add(r)
         if len(items) > 60:
-            group.add(arow(title=f"…and {len(items) - 60} more, {E.fmt_size(total(items[60:]))}"))
+            group.add(arow(title=_(f"…and {len(items) - 60} more, {E.fmt_size(total(items[60:]))}")))
         page.append(group)
 
-        note = ("Move to Trash lets you restore items later, but the space is only freed after you empty the Trash. "
-                if has_files else "")
-        if any(it.cmd for it in items):
-            note += "APT cache, system logs, Docker and emptying the Trash always run directly."
-        page.append(label(note, ("dim-label", "caption"), xalign=0, wrap=True))
+        notes = (["Move to Trash lets you restore items later, but the space is only freed after you empty the Trash."]
+                 * has_files
+                 + ["APT cache, system logs, Docker and emptying the Trash always run directly."]
+                 * any(it.cmd and it.cat != "apps" for it in items)
+                 + ["Apps are uninstalled, not moved to the Trash. You can reinstall them from App Center."]
+                 * any(it.cat == "apps" for it in items))
+        page.append(label(" ".join(_(n) for n in notes), ("dim-label", "caption"), xalign=0, wrap=True))
         self.stack.add_named(Gtk.ScrolledWindow(child=page, hscrollbar_policy=Gtk.PolicyType.NEVER), "review")
 
         # --- progress page ---
@@ -396,7 +588,7 @@ class ReviewDialog(Adw.Dialog):
         self.stack.add_named(prog, "progress")
 
         # --- dry run page ---
-        self.dry_group = Adw.PreferencesGroup(title="Dry run", description="Nothing was changed. This is what would happen.")
+        self.dry_group = Adw.PreferencesGroup(title=_("Dry run"), description=_("Nothing was changed. This is what would happen."))
         dry = vbox(12, margin_top=12, margin_bottom=24, margin_start=24, margin_end=24)
         dry.append(self.dry_group)
         self.stack.add_named(Gtk.ScrolledWindow(child=dry, hscrollbar_policy=Gtk.PolicyType.NEVER), "dry")
@@ -410,7 +602,9 @@ class ReviewDialog(Adw.Dialog):
         self.actions.append(Gtk.Box(hexpand=True))
         if has_files:
             self.actions.append(button("Delete Permanently", lambda: self.confirm("delete"), ("pill", "destructive-action")))
-        self.actions.append(button("Move to Trash" if has_files else "Clean", lambda: self.confirm("trash"),
+        only_apps = all(it.cat == "apps" for it in items)
+        self.actions.append(button("Move to Trash" if has_files else "Uninstall" if only_apps else "Clean",
+                                   lambda: self.confirm("trash"),
                                    ("pill", "suggested-action")))
         tv.add_bottom_bar(self.actions)
         self.set_child(tv)
@@ -422,20 +616,20 @@ class ReviewDialog(Adw.Dialog):
         self.risk_group.remove(self.risk_wait)
         if not flagged:
             self.risk_group.set_description(None)
-            r = arow(title="No risks found", subtitle="Nothing is in use by an open app or changed in the last few minutes.")
+            r = arow(title=_("No risks found"), subtitle=_("Nothing is in use by an open app or changed in the last few minutes."))
             r.add_prefix(Gtk.Image(icon_name="emblem-ok-symbolic", css_classes=["success"]))
             self.risk_group.add(r)
             return
-        self.risk_group.set_description(f"{len(flagged)} item{'s' if len(flagged) != 1 else ''} worth a second look.")
-        self.skip = Adw.SwitchRow(title="Skip these items", subtitle="Recommended", active=True)
+        self.risk_group.set_description(_(f"{len(flagged)} item{'s' if len(flagged) != 1 else ''} worth a second look."))
+        self.skip = Adw.SwitchRow(title=_("Skip these items"), subtitle=_("Recommended"), active=True)
         self.risk_group.add(self.skip)
         by_id = {it.id: it for it in self.items}
         for iid, why in list(flagged.items())[:40]:
-            r = arow(title=by_id[iid].title, subtitle=why, use_markup=False, subtitle_lines=2)
+            r = arow(title=_(by_id[iid].title), subtitle=_(why), use_markup=False, subtitle_lines=2)
             r.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic", css_classes=["warning"]))
             self.risk_group.add(r)
         if len(flagged) > 40:
-            self.risk_group.add(arow(title=f"…and {len(flagged) - 40} more"))
+            self.risk_group.add(arow(title=_(f"…and {len(flagged) - 40} more")))
 
     def final_items(self):
         skip = getattr(self, "skip", None)
@@ -450,22 +644,22 @@ class ReviewDialog(Adw.Dialog):
     def dry_run(self):
         items = self.final_items()
         self.show_page("progress")
-        self.prog_title.set_label("Running dry run…")
+        self.prog_title.set_label(_("Running dry run…"))
 
         def done(results):
             # rebuild the group each time
             parent = self.dry_group.get_parent()
             parent.remove(self.dry_group)
-            self.dry_group = Adw.PreferencesGroup(title="Dry run", description="Nothing was changed. This is what would happen.")
+            self.dry_group = Adw.PreferencesGroup(title=_("Dry run"), description=_("Nothing was changed. This is what would happen."))
             skipped = [it for it in self.items if it not in items]
             for it, ok, msg in results:
-                r = arow(title=it.title, subtitle=msg, use_markup=False)
+                r = arow(title=_(it.title), subtitle=_(msg), use_markup=False)
                 r.add_prefix(Gtk.Image(icon_name="emblem-ok-symbolic" if ok else "dialog-warning-symbolic",
                                        css_classes=["success" if ok else "warning"]))
                 r.add_suffix(label(E.fmt_size(it.size), ("numeric", "dim-label")))
                 self.dry_group.add(r)
             for it in skipped:
-                r = arow(title=it.title, subtitle="Would skip: flagged by the risk check", use_markup=False)
+                r = arow(title=_(it.title), subtitle=_("Would skip: flagged by the risk check"), use_markup=False)
                 r.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic", css_classes=["warning"]))
                 self.dry_group.add(r)
             parent.append(self.dry_group)
@@ -480,19 +674,25 @@ class ReviewDialog(Adw.Dialog):
         asks = []
         if mode == "delete" and any(it.path for it in items):
             n = sum(1 for it in items if it.path)
-            asks.append(("Delete permanently?",
-                         f"{n} item{'s' if n != 1 else ''} ({E.fmt_size(total(i for i in items if i.path))}) will be deleted "
-                         "and can't be recovered.", "Delete Permanently"))
+            asks.append((_("Delete permanently?"),
+                         _(f"{n} item{'s' if n != 1 else ''} ({E.fmt_size(total(i for i in items if i.path))}) will be deleted "
+                           "and can't be recovered."), _("Delete Permanently")))
+        apps = [it.title for it in items if it.cat == "apps"]
+        if apps:
+            names = ", ".join(apps[:12])
+            asks.append((_(f"Uninstall {len(apps)} app{'s' if len(apps) != 1 else ''}?"),
+                         (_(f"{names} and {len(apps) - 12} more") if len(apps) > 12 else names) +
+                         ". " + _("You may be asked for your password for each one."), _("Uninstall")))
         for it in items:
             if it.extra_confirm:
-                asks.append((f"Remove {it.title.lower()}?", it.extra_confirm, "Remove"))
+                asks.append((_(f"Remove {_(it.title).lower()}?"), _(it.extra_confirm), _("Remove")))
 
         def ask(i):
             if i == len(asks):
                 return self.start(items, mode)
             heading, body, ok = asks[i]
             d = Adw.AlertDialog(heading=heading, body=body)
-            d.add_response("cancel", "Cancel")
+            d.add_response("cancel", _("Cancel"))
             d.add_response("ok", ok)
             d.set_response_appearance("ok", Adw.ResponseAppearance.DESTRUCTIVE)
             d.set_default_response("cancel")
@@ -503,11 +703,11 @@ class ReviewDialog(Adw.Dialog):
 
     def start(self, items, mode):
         self.show_page("progress")
-        self.prog_title.set_label("Moving to Trash…" if mode == "trash" and any(i.path for i in items) else "Cleaning…")
+        self.prog_title.set_label(_("Moving to Trash…" if mode == "trash" and any(i.path for i in items) else "Cleaning…"))
 
         def prog(i, n, it):
             GLib.idle_add(lambda: (self.prog_bar.set_fraction(i / max(n, 1)),
-                                   self.prog_item.set_label(f"{i + 1} of {n} · {it.title}" if it else "Finishing…")) and False)
+                                   self.prog_item.set_label(f"{i + 1}/{n} · {_(it.title)}" if it else _("Finishing…"))) and False)
 
         def work():
             results = E.clean(items, mode, progress=prog)
@@ -536,18 +736,30 @@ class Window(Adw.ApplicationWindow):
             self.stack.add_named(self.pages[cat.key], cat.key)
         self.usage = UsagePage(self)
         self.stack.add_named(self.usage, "usage")
+        self.system_page = SystemPage(self)
+        self.stack.add_named(self.system_page, "system")
+        self.pages["apps"] = CategoryPage(self, E.APPS)
+        loading = self.pages["apps"].get_child_by_name("noscan")
+        loading.set_title(_("Finding installed apps…"))
+        loading.set_description(None)
+        loading.set_child(Gtk.Spinner(spinning=True, width_request=32, height_request=32))
+        self.stack.add_named(self.pages["apps"], "apps")
+        self.startup = StartupPage(self)
+        self.stack.add_named(self.startup, "startup")
+        self.restore_page = RestorePage(self)
+        self.stack.add_named(self.restore_page, "restore")
         self.stack.add_named(self.build_log(), "log")
 
         # content side
-        self.title = Adw.WindowTitle(title="Overview")
+        self.title = Adw.WindowTitle(title=_("Overview"))
         header = Adw.HeaderBar(title_widget=self.title)
         menu = Gio.Menu()
-        menu.append("Scan Again", "app.scan")
-        menu.append("Preferences", "app.preferences")
-        menu.append("Open Activity Log File", "app.open-log")
-        menu.append("About Clean Factory", "app.about")
-        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Main menu"))
-        self.rescan_btn = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Scan again")
+        menu.append(_("Scan Again"), "app.scan")
+        menu.append(_("Preferences"), "app.preferences")
+        menu.append(_("Open Activity Log File"), "app.open-log")
+        menu.append(_("About Clean Factory"), "app.about")
+        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text=_("Main menu")))
+        self.rescan_btn = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text=_("Scan again"))
         self.rescan_btn.connect("clicked", lambda *_: self.start_scan())
         header.pack_end(self.rescan_btn)
 
@@ -565,9 +777,11 @@ class Window(Adw.ApplicationWindow):
         # sidebar
         self.side = Gtk.ListBox(css_classes=["navigation-sidebar"])
         self.side_sizes, self.side_rows = {}, {}
-        entries = [("overview", "Overview", "go-home-symbolic"), "Clean",
+        entries = [("overview", "Overview", "go-home-symbolic"), "Cleanup",
                    *((c.key, c.title, c.icon) for c in E.CATS), "Explore",
-                   ("usage", "Disk Usage", "folder-symbolic"), "History",
+                   ("usage", "Disk Usage", "folder-symbolic"), ("system", "System Info", "computer-symbolic"),
+                   "Manage", (E.APPS.key, E.APPS.title, E.APPS.icon), ("startup", "Startup Apps", "system-run-symbolic"),
+                   "History", ("restore", "Restore", "edit-undo-symbolic"),
                    ("log", "Activity Log", "document-open-recent-symbolic")]
         for e in entries:
             if isinstance(e, str):
@@ -589,7 +803,7 @@ class Window(Adw.ApplicationWindow):
 
         self.split = Adw.NavigationSplitView(min_sidebar_width=230, max_sidebar_width=290,
                                              sidebar=Adw.NavigationPage(title="Clean Factory", child=side_tv),
-                                             content=Adw.NavigationPage(title="Overview", child=content))
+                                             content=Adw.NavigationPage(title=_("Overview"), child=content))
         bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 760sp"))
         bp.add_setter(self.split, "collapsed", True)
         self.add_breakpoint(bp)
@@ -676,9 +890,9 @@ class Window(Adw.ApplicationWindow):
             flow.append(b)
         body.append(flow)
 
-        legend_group = Adw.PreferencesGroup(title="Safety labels", margin_top=8)
+        legend_group = Adw.PreferencesGroup(title=_("Safety labels"), margin_top=8)
         for s in (E.SAFE, E.CAUTION, E.REVIEW):
-            r = arow(title=SAFETY_TEXT[s][1])
+            r = arow(title=_(SAFETY_TEXT[s][1]))
             r.add_prefix(badge(s))
             legend_group.add(r)
         body.append(legend_group)
@@ -688,26 +902,26 @@ class Window(Adw.ApplicationWindow):
 
     def update_disk(self):
         du = shutil.disk_usage(E.HOME)
-        found = total(it for v in self.results.values() for it in v)
+        found = total(it for c in E.CATS for it in self.results.get(c.key, []))
         self.ring.set(du.used / du.total, found / du.total)
         self.ring_pct.set_label(f"{round(100 * du.used / du.total)}%")
-        self.disk_label.set_label(f"{E.fmt_size(du.used)} used of {E.fmt_size(du.total)} · {E.fmt_size(du.free)} free")
+        self.disk_label.set_label(_(f"{E.fmt_size(du.used)} used of {E.fmt_size(du.total)} · {E.fmt_size(du.free)} free"))
 
     def refresh_overview(self):
-        everything = [it for v in self.results.values() for it in v]
+        everything = [it for c in E.CATS for it in self.results.get(c.key, [])]
         safe = [it for it in everything if it.safety == E.SAFE]
         self.hero_size.set_label(E.fmt_size(total(everything)))
-        self.hero_safe.set_label(f"{E.fmt_size(total(safe))} of that is marked Safe and can be cleaned right away. "
-                                 "Check the rest by category.")
+        self.hero_safe.set_label(_(f"{E.fmt_size(total(safe))} of that is marked Safe and can be cleaned right away. "
+                                   "Check the rest by category."))
         self.quick_btn.set_sensitive(bool(safe))
         for cat in E.CATS:
             items = self.results.get(cat.key, [])
             size, sub, badges = self.cards[cat.key]
-            size.set_label(E.fmt_size(total(items)) if items else "Nothing found")
+            size.set_label(E.fmt_size(total(items)) if items else _("Nothing found"))
             if cat.key == "docker" and self.docker_status:
-                sub.set_label(self.docker_status.splitlines()[0])
+                sub.set_label(_(self.docker_status.splitlines()[0]))
             else:
-                sub.set_label(f"{len(items)} item{'s' if len(items) != 1 else ''} · {cat.desc}" if items else cat.desc)
+                sub.set_label(_(f"{len(items)} item{'s' if len(items) != 1 else ''} · {cat.desc}" if items else cat.desc))
             while (c := badges.get_first_child()):
                 badges.remove(c)
             for s in (E.SAFE, E.CAUTION, E.REVIEW):
@@ -737,20 +951,25 @@ class Window(Adw.ApplicationWindow):
     def refresh_log(self):
         text = E.read_log()
         lines = text.splitlines()[::-1]
-        self.log_view.get_buffer().set_text("\n".join(lines) if lines else "No activity yet.")
+        self.log_view.get_buffer().set_text("\n".join(lines) if lines else _("No activity yet."))
 
     # ----- navigation -----
     def navigate(self, key):
         self.stack.set_visible_child_name(key)
         cat = E.CAT.get(key)
-        self.title.set_title(cat.title if cat else {"log": "Activity Log", "usage": "Disk Usage"}.get(key, "Overview"))
+        self.title.set_title(_(cat.title if cat else {"log": "Activity Log", "usage": "Disk Usage", "system": "System Info",
+                                                    "startup": "Startup Apps", "restore": "Restore"}.get(key, "Overview")))
         items = self.results.get(key, [])
-        self.title.set_subtitle(f"{len(items)} items · {E.fmt_size(total(items))}" if cat and items else "")
-        self.action_bar.set_revealed(key not in ("log", "usage"))
+        self.title.set_subtitle(_(f"{len(items)} items · {E.fmt_size(total(items))}") if cat and items else "")
+        self.action_bar.set_revealed(key not in ("log", "usage", "system", "startup", "restore"))
         if key == "log":
             self.refresh_log()
         if key == "usage" and not self.usage.loading:
             self.usage.open(E.HOME)
+        if key == "apps" and "apps" not in self.results:
+            self.load_apps()
+        {"system": self.system_page, "startup": self.startup, "restore": self.restore_page}.get(key, self.usage).refresh() \
+            if key in ("system", "startup", "restore") else None
         self.split.set_show_content(True)
 
     # ----- scanning -----
@@ -761,13 +980,13 @@ class Window(Adw.ApplicationWindow):
         self.rescan_btn.set_sensitive(False)
         self.hero_stack.set_visible_child_name("scanning")
         self.side.select_row(self.side_rows["overview"])
-        self.scan_step.set_label("Starting…")
+        self.scan_step.set_label(_("Starting…"))
         self.scan_found.set_label("")
         settings = dict(self.settings)
 
         def progress(text, found):
-            GLib.idle_add(lambda: (self.scan_step.set_label(f"{text}…" if text != "Done" else "Finishing…"),
-                                   self.scan_found.set_label(f"Found {E.fmt_size(found)} so far")) and False)
+            GLib.idle_add(lambda: (self.scan_step.set_label(f"{_(text)}…" if text != "Done" else _("Finishing…")),
+                                   self.scan_found.set_label(_(f"Found {E.fmt_size(found)} so far"))) and False)
 
         def work():
             res, status = E.scan_all(settings, progress)
@@ -776,12 +995,16 @@ class Window(Adw.ApplicationWindow):
 
     def scan_done(self, res, status):
         self.scanning = False
+        if "apps" in self.results:
+            res["apps"] = self.results["apps"]
         self.results, self.docker_status = res, status
         # Safe items start ticked, except project folders: reinstalling those costs time, so you opt in.
         self.selected = {it.id: it for k, v in res.items() if k != "projects" for it in v if it.safety == E.SAFE}
         for key, page in self.pages.items():
-            page.populate(res.get(key, []), status if key == "docker" else "")
-        n = sum(len(v) for v in res.values())
+            if key != "apps":
+                page.populate(res.get(key, []), status if key == "docker" else "")
+        self.pages["apps"].sync_checks()
+        n = sum(len(res.get(c.key, [])) for c in E.CATS)
         E.log_note(f"SCAN      found {n} items, {E.fmt_size(total(it for v in res.values() for it in v))}")
         self.refresh_overview()
         self.update_selection()
@@ -813,8 +1036,8 @@ class Window(Adw.ApplicationWindow):
 
     def update_selection(self):
         n = len(self.selected)
-        self.sel_label.set_label(f"{n} item{'s' if n != 1 else ''} selected · {E.fmt_size(total(self.selected.values()))}"
-                                 if n else "Nothing selected")
+        self.sel_label.set_label(_(f"{n} item{'s' if n != 1 else ''} selected · {E.fmt_size(total(self.selected.values()))}"
+                                   if n else "Nothing selected"))
         self.clean_btn.set_sensitive(n > 0 and not self.scanning)
 
     # ----- cleaning -----
@@ -824,7 +1047,7 @@ class Window(Adw.ApplicationWindow):
             ReviewDialog(self, items).present(self)
 
     def quick_clean(self):
-        self.open_review([it for v in self.results.values() for it in v if it.safety == E.SAFE])
+        self.open_review([it for c in E.CATS for it in self.results.get(c.key, []) if it.safety == E.SAFE])
 
     def after_clean(self, results, mode):
         done_ids = {it.id for it, ok, _ in results if ok}
@@ -832,7 +1055,10 @@ class Window(Adw.ApplicationWindow):
         freed = total(it for it, ok, _ in results if ok)
         for key in self.results:
             self.results[key] = [it for it in self.results[key] if it.id not in done_ids]
-            self.pages[key].populate(self.results[key], self.docker_status if key == "docker" else "")
+            self.pages[key].populate(self.results[key], self.docker_status if key == "docker" else
+                                     getattr(self, "apps_status", "") if key == "apps" else "")
+        if self.results.get("apps") is not None:
+            self.side_sizes["apps"].set_label(E.fmt_size(total(self.results["apps"])) if self.results["apps"] else "")
         for iid in done_ids:
             self.selected.pop(iid, None)
         self.usage.cache.clear()
@@ -841,18 +1067,35 @@ class Window(Adw.ApplicationWindow):
         self.navigate(self.stack.get_visible_child_name())
 
         trashed = mode == "trash" and any(it.path for it, ok, _ in results if ok)
-        msg = (f"Moved {E.fmt_size(freed)} to the Trash" if trashed else f"Freed {E.fmt_size(freed)}") if done_ids else "Nothing was removed"
+        msg = _((f"Moved {E.fmt_size(freed)} to the Trash" if trashed else f"Freed {E.fmt_size(freed)}") if done_ids
+                else "Nothing was removed")
         if failed:
-            msg += f" · {len(failed)} couldn't be removed"
+            msg += " · " + _(f"{len(failed)} couldn't be removed")
         t = Adw.Toast(title=msg, timeout=8, use_markup=False)
         if failed:
-            t.set_button_label("View Log")
+            t.set_button_label(_("View Log"))
             t.connect("button-clicked", lambda *_: self.side.select_row(self.side_rows["log"]))
-        elif trashed and not E.SANDBOX:   # the snap can't reach the Trash folder to empty it
-            t.set_title(f"{msg}. Empty the Trash to free the space")
-            t.set_button_label("Empty Trash")
-            t.connect("button-clicked", lambda *_: self.empty_trash())
+        elif trashed and not E.SANDBOX:   # the snap can't reach the Trash folder
+            paths = {it.path for it, ok, _ in results if ok and it.path}
+            t.set_title(f"{msg}. {_('Empty the Trash to free the space')}")
+            t.set_button_label(_("Undo"))
+            t.connect("button-clicked", lambda *_: self.undo_trash(paths))
         self.toasts.add_toast(t)
+
+    def load_apps(self):
+        self.results["apps"] = []
+
+        def work():
+            items, status = E.scan_apps()
+            GLib.idle_add(lambda: self.apps_loaded(items, status) and False)
+        threading.Thread(target=work, daemon=True).start()
+
+    def apps_loaded(self, items, status):
+        self.results["apps"], self.apps_status = items, status
+        self.pages["apps"].populate(items, status)
+        self.side_sizes["apps"].set_label(E.fmt_size(total(items)) if items else "")
+        if self.stack.get_visible_child_name() == "apps":
+            self.navigate("apps")
 
     # ----- exclusions -----
     def set_exclusions(self, paths):
@@ -869,7 +1112,7 @@ class Window(Adw.ApplicationWindow):
         before = list(self.settings["exclude"])
         saved = ({k: list(v) for k, v in self.results.items()}, dict(self.selected))
         self.set_exclusions(before + [path])
-        t = Adw.Toast(title=f"{E.tilde(path)} will always be skipped", timeout=6, use_markup=False, button_label="Undo")
+        t = Adw.Toast(title=_(f"{E.tilde(path)} will always be skipped"), timeout=6, use_markup=False, button_label=_("Undo"))
 
         def undo(*_):
             self.settings["exclude"] = before
@@ -882,6 +1125,15 @@ class Window(Adw.ApplicationWindow):
         t.connect("button-clicked", undo)
         self.toasts.add_toast(t)
 
+    def undo_trash(self, paths):
+        newest = {}
+        for e in E.trash_items():   # newest first, so the first match per path is the one just moved
+            newest.setdefault(e["orig"], e) if e["orig"] in paths else None
+        failed = [e for e in newest.values() if E.restore(e)]
+        n = len(newest) - len(failed)
+        self.toast(_(f"Restored {n} item{'s' if n != 1 else ''}") + (", " + _(f"{len(failed)} couldn't be restored") if failed else "")
+                   + ". " + _("Scan again to update the lists"))
+
     # ----- misc -----
     def focus_search(self):
         page = self.pages.get(self.stack.get_visible_child_name())
@@ -889,11 +1141,11 @@ class Window(Adw.ApplicationWindow):
             page.search.grab_focus()
 
     def empty_trash(self):
-        d = Adw.AlertDialog(heading="Empty Trash?",
-                            body="Everything in the Trash, including items you moved there earlier, will be deleted "
-                                 "permanently and can't be recovered.")
-        d.add_response("cancel", "Cancel")
-        d.add_response("empty", "Empty Trash")
+        d = Adw.AlertDialog(heading=_("Empty Trash?"),
+                            body=_("Everything in the Trash, including items you moved there earlier, will be deleted "
+                                   "permanently and can't be recovered."))
+        d.add_response("cancel", _("Cancel"))
+        d.add_response("empty", _("Empty Trash"))
         d.set_response_appearance("empty", Adw.ResponseAppearance.DESTRUCTIVE)
         d.set_default_response("cancel")
         d.set_close_response("cancel")
@@ -912,7 +1164,7 @@ class Window(Adw.ApplicationWindow):
         d.present(self)
 
     def toast(self, text):
-        self.toasts.add_toast(Adw.Toast(title=text, timeout=5, use_markup=False))
+        self.toasts.add_toast(Adw.Toast(title=_(text), timeout=5, use_markup=False))
 
     def open_uri(self, uri):
         Gtk.UriLauncher.new(uri).launch(self, None, None)
@@ -921,7 +1173,7 @@ class Window(Adw.ApplicationWindow):
         Gtk.FileLauncher.new(Gio.File.new_for_path(path)).open_containing_folder(self, None, None)
 
     def choose_projects_folder(self, then=None):
-        dlg = Gtk.FileDialog(title="Choose your projects folder",
+        dlg = Gtk.FileDialog(title=_("Choose your projects folder"),
                              initial_folder=Gio.File.new_for_path(self.settings["projects_root"]))
 
         def done(d, res):
@@ -940,11 +1192,23 @@ class Window(Adw.ApplicationWindow):
         dlg.select_folder(self, None, done)
 
     def show_preferences(self):
-        dlg = Adw.PreferencesDialog(title="Preferences")
-        page = Adw.PreferencesPage(title="General", icon_name="preferences-system-symbolic")
-        group = Adw.PreferencesGroup(title="Scanning", description="Changes apply to the next scan.")
-        folder = arow(title="Projects folder", subtitle=E.tilde(self.settings["projects_root"]), use_markup=False)
-        change = Gtk.Button(label="Change…", valign=Gtk.Align.CENTER)
+        dlg = Adw.PreferencesDialog(title=_("Preferences"))
+        page = Adw.PreferencesPage(title=_("General"), icon_name="preferences-system-symbolic")
+        lang_group = Adw.PreferencesGroup()
+        codes = [c for c, _n in si.LANGUAGES]
+        lang = Adw.ComboRow(title=_("Language"), model=Gtk.StringList.new([_(n) for _c, n in si.LANGUAGES]),
+                            selected=codes.index(self.settings.get("language", "auto")))
+
+        def lang_changed(*_a):
+            self.settings["language"] = codes[lang.get_selected()]
+            E.save_settings(self.settings)
+            self.toast("Restart Clean Factory to use the new language")
+        lang.connect("notify::selected", lang_changed)
+        lang_group.add(lang)
+        page.add(lang_group)
+        group = Adw.PreferencesGroup(title=_("Scanning"), description=_("Changes apply to the next scan."))
+        folder = arow(title=_("Projects folder"), subtitle=E.tilde(self.settings["projects_root"]), use_markup=False)
+        change = Gtk.Button(label=_("Change…"), valign=Gtk.Align.CENTER)
         change.connect("clicked", lambda *_: self.choose_projects_folder(
             lambda: folder.set_subtitle(E.tilde(self.settings["projects_root"]))))
         folder.add_suffix(change)
@@ -955,15 +1219,15 @@ class Window(Adw.ApplicationWindow):
                 ("downloads_days", "Old downloads", "Not opened for this many days", 7, 3650, 1),
                 ("project_idle_days", "Idle projects", "Not worked on for this many days counts as old", 1, 365, 1)):
             r = Adw.SpinRow.new_with_range(lo, hi, step)
-            r.set_title(title); r.set_subtitle(sub); r.set_value(self.settings[key])
+            r.set_title(_(title)); r.set_subtitle(_(sub)); r.set_value(self.settings[key])
             spins[key] = r
             group.add(r)
         page.add(group)
 
-        skip = Adw.PreferencesGroup(title="Always skip",
-                                    description="Never shown in scans and never cleaned. You can also use the "
-                                                "skip button next to any item.")
-        add = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Add a folder", valign=Gtk.Align.CENTER,
+        skip = Adw.PreferencesGroup(title=_("Always skip"),
+                                    description=_("Never shown in scans and never cleaned. You can also use the "
+                                                  "skip button next to any item."))
+        add = Gtk.Button(icon_name="list-add-symbolic", tooltip_text=_("Add a folder"), valign=Gtk.Align.CENTER,
                          css_classes=["flat"])
         skip.set_header_suffix(add)
         rows = []
@@ -973,9 +1237,9 @@ class Window(Adw.ApplicationWindow):
                 skip.remove(r)
             rows.clear()
             for p in self.settings["exclude"] or [None]:
-                r = arow(title=E.tilde(p) if p else "Nothing skipped yet")
+                r = arow(title=E.tilde(p) if p else _("Nothing skipped yet"))
                 if p:
-                    rm = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Stop skipping this",
+                    rm = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text=_("Stop skipping this"),
                                     valign=Gtk.Align.CENTER, css_classes=["flat", "circular"])
                     rm.connect("clicked", lambda *_, q=p: (self.set_exclusions(
                         [e for e in self.settings["exclude"] if e != q]), fill(),
@@ -992,7 +1256,7 @@ class Window(Adw.ApplicationWindow):
                     return
                 self.set_exclusions(self.settings["exclude"] + [f.get_path()])
                 fill()
-            Gtk.FileDialog(title="Choose a folder to skip", initial_folder=Gio.File.new_for_path(E.HOME)).select_folder(
+            Gtk.FileDialog(title=_("Choose a folder to skip"), initial_folder=Gio.File.new_for_path(E.HOME)).select_folder(
                 self, None, done)
         add.connect("clicked", pick)
         fill()
@@ -1048,9 +1312,9 @@ class App(Adw.Application):
             application_name="Clean Factory", version=VERSION, application_icon=APP_ID, license_type=Gtk.License.MIT_X11,
             developer_name="ashenbgy", developers=["ashenbgy"], designers=["ashenbgy"],
             copyright="© 2026 ashenbgy",
-            comments="Frees space on Ubuntu by cleaning caches, temp files and old project output. "
-                     "Always asks before removing anything.")
-        about.add_credit_section("Built with", ["Python", "GTK 4", "libadwaita"])
+            comments=_("Frees space on Ubuntu by cleaning caches, temp files and old project output. "
+                       "Always asks before removing anything."))
+        about.add_credit_section(_("Built with"), ["Python", "GTK 4", "libadwaita"])
         about.present(win)
 
 
