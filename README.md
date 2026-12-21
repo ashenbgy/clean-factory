@@ -17,9 +17,9 @@ or download the full version (.deb) from [Releases](https://github.com/ashenbgy/
 |---|---|
 | ![Installed Apps](screenshots/deb/6-installed-apps.png) | ![Startup Apps](screenshots/deb/7-startup-apps.png) |
 | **Restore from Trash** | **System Info** |
-| ![Restore](screenshots/deb/8-restore.png) | ![System Info](screenshots/snap/6-system-info.png) |
+| ![Restore](screenshots/deb/8-restore.png) | ![System Info](screenshots/snap/5-system-info.png) |
 | **සිංහල** | |
-| ![Sinhala](screenshots/snap/7-sinhala.png) | |
+| ![Sinhala](screenshots/snap/6-sinhala.png) | |
 
 ## Run from source
 
