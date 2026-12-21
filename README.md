@@ -13,6 +13,14 @@ or download the full version (.deb) from [Releases](https://github.com/ashenbgy/
 
 ![Old projects](screenshots/deb/2-old-projects.png)
 
+| Installed Apps | Startup Apps |
+|---|---|
+| ![Installed Apps](screenshots/deb/6-installed-apps.png) | ![Startup Apps](screenshots/deb/7-startup-apps.png) |
+| **Restore from Trash** | **System Info** |
+| ![Restore](screenshots/deb/8-restore.png) | ![System Info](screenshots/snap/6-system-info.png) |
+| **සිංහල** | |
+| ![Sinhala](screenshots/snap/7-sinhala.png) | |
+
 ## Run from source
 
 Needs Ubuntu 24.04 or newer (GTK 4.14 and libadwaita 1.5):
