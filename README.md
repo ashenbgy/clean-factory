@@ -70,7 +70,7 @@ makes the engine skip what the sandbox can't reach.
 
 ```bash
 ./build-deb.sh                                   # creates clean-factory_<version>_all.deb
-sudo apt install ./clean-factory_1.3.0_all.deb
+sudo apt install ./clean-factory_1.3.1_all.deb
 ```
 
 Upload the `.deb` to a GitHub release at <https://github.com/ashenbgy/clean-factory/releases>.
@@ -80,7 +80,7 @@ Upload the `.deb` to a GitHub release at <https://github.com/ashenbgy/clean-fact
 ```bash
 sudo snap install snapcraft --classic
 sudo snap install lxd && sudo lxd init --auto && sudo usermod -aG lxd "$USER"   # then log out and in
-snapcraft pack                                   # creates clean-factory_1.3.0_amd64.snap
-sudo snap install --dangerous ./clean-factory_1.3.0_amd64.snap
-snapcraft upload --release=stable clean-factory_1.3.0_amd64.snap
+snapcraft pack                                   # creates clean-factory_1.3.1_amd64.snap
+sudo snap install --dangerous ./clean-factory_1.3.1_amd64.snap
+snapcraft upload --release=stable clean-factory_1.3.1_amd64.snap
 ```

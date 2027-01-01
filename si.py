@@ -171,7 +171,7 @@ SI = {
     "{} item ({}) will be deleted and can't be recovered.": "අයිතම {0}ක් ({1}) මැකෙන අතර නැවත ලබා ගත නොහැක.",
     "Uninstall {} apps?": "යෙදුම් {}ක් අස්ථාපනය කරන්නද?", "Uninstall {} app?": "යෙදුම් {}ක් අස්ථාපනය කරන්නද?",
     "{} and {} more": "{0} සහ තවත් {1}ක්",
-    "You may be asked for your password for each one.": "එක් එක් යෙදුම සඳහා ඔබේ මුරපදය ඉල්ලිය හැක.",
+    "You may be asked for your password.": "ඔබේ මුරපදය ඉල්ලිය හැක.",
     "Remove {}?": "{} ඉවත් කරන්නද?", "Remove": "ඉවත් කරන්න", "Cancel": "අවලංගු කරන්න",
     "Moving to Trash…": "කුණු බඳුනට දමමින්…", "Finishing…": "අවසන් කරමින්…",
 
@@ -273,6 +273,7 @@ SI = {
         "Docker volumes බොහෝ විට database දත්ත දරයි. භාවිත නොවන volumes ඉවත් කිරීම අහෝසි කළ නොහැක.",
     "same as {}, which is kept": "{} ට සමානයි, එය තබා ගනී",
     "Last opened {}": "අවසන් වරට විවෘත කළේ {}", "Never opened": "කිසිදා විවෘත කර නැත",
+    "Last use unknown": "අවසන් භාවිතය නොදනී", "Restart Now": "දැන් නැවත අරඹන්න",
     "Reinstall from App Center. Your settings are kept as a snapshot for 31 days":
         "App Center වෙතින් නැවත ස්ථාපනය කරන්න. ඔබේ සැකසුම් දින 31ක් snapshot එකක් ලෙස තබා ගනී",
     "Reinstall from App Center or Flathub. Your settings in ~/.var/app stay":

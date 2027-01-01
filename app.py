@@ -52,7 +52,7 @@ SAFETY_TEXT = {E.SAFE: ("Safe", "Rebuilt automatically. Ticked for you"),
                E.REVIEW: ("Review", "Could be personal. Check each item")}
 PAGE_CHUNK = 150
 APP_ID = "io.github.ashenbgy.CleanFactory"
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -682,7 +682,7 @@ class ReviewDialog(Adw.Dialog):
             names = ", ".join(apps[:12])
             asks.append((_(f"Uninstall {len(apps)} app{'s' if len(apps) != 1 else ''}?"),
                          (_(f"{names} and {len(apps) - 12} more") if len(apps) > 12 else names) +
-                         ". " + _("You may be asked for your password for each one."), _("Uninstall")))
+                         ". " + _("You may be asked for your password."), _("Uninstall")))
         for it in items:
             if it.extra_confirm:
                 asks.append((_(f"Remove {_(it.title).lower()}?"), _(it.extra_confirm), _("Remove")))
@@ -968,8 +968,8 @@ class Window(Adw.ApplicationWindow):
             self.usage.open(E.HOME)
         if key == "apps" and "apps" not in self.results:
             self.load_apps()
-        {"system": self.system_page, "startup": self.startup, "restore": self.restore_page}.get(key, self.usage).refresh() \
-            if key in ("system", "startup", "restore") else None
+        if (page := {"system": self.system_page, "startup": self.startup, "restore": self.restore_page}.get(key)):
+            page.refresh()
         self.split.set_show_content(True)
 
     # ----- scanning -----
@@ -995,8 +995,7 @@ class Window(Adw.ApplicationWindow):
 
     def scan_done(self, res, status):
         self.scanning = False
-        if "apps" in self.results:
-            res["apps"] = self.results["apps"]
+        reload_apps = "apps" in self.results
         self.results, self.docker_status = res, status
         # Safe items start ticked, except project folders: reinstalling those costs time, so you opt in.
         self.selected = {it.id: it for k, v in res.items() if k != "projects" for it in v if it.safety == E.SAFE}
@@ -1010,6 +1009,8 @@ class Window(Adw.ApplicationWindow):
         self.update_selection()
         self.hero_stack.set_visible_child_name("done")
         self.rescan_btn.set_sensitive(True)
+        if reload_apps:   # the list was opened before, so bring it up to date too
+            self.load_apps()
         return False
 
     # ----- selection -----
@@ -1202,7 +1203,11 @@ class Window(Adw.ApplicationWindow):
         def lang_changed(*_a):
             self.settings["language"] = codes[lang.get_selected()]
             E.save_settings(self.settings)
-            self.toast("Restart Clean Factory to use the new language")
+            t = Adw.Toast(title=_("Restart Clean Factory to use the new language"), timeout=8, use_markup=False)
+            if not E.SANDBOX:   # the snap needs its launcher's environment, so there you reopen it yourself
+                t.set_button_label(_("Restart Now"))
+                t.connect("button-clicked", lambda *_a: (closed(), self.get_application().restart()))
+            dlg.add_toast(t)
         lang.connect("notify::selected", lang_changed)
         lang_group.add(lang)
         page.add(lang_group)
@@ -1307,6 +1312,10 @@ class App(Adw.Application):
             self.set_accels_for_action(f"app.{action}", keys)
         win.present()
 
+    def restart(self):
+        self.restarting = True
+        self.quit()
+
     def show_about(self, win):
         about = Adw.AboutDialog(
             application_name="Clean Factory", version=VERSION, application_icon=APP_ID, license_type=Gtk.License.MIT_X11,
@@ -1319,4 +1328,8 @@ class App(Adw.Application):
 
 
 if __name__ == "__main__":
-    sys.exit(App().run(sys.argv))
+    app = App()
+    code = app.run(sys.argv)
+    if getattr(app, "restarting", False):   # after run() has given up the app's D-Bus name
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+    sys.exit(code)

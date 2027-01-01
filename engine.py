@@ -503,16 +503,25 @@ SNAP_KEEP = re.compile(r"^(core\d*|bare|snapd.*|gnome-.*|kf[56]-.*|mesa-.*|gtk-c
                        r"snap-store|firmware-updater|prompting-client|clean-factory)$")
 
 
-def _last_used(dirs):
-    """Newest change inside an app's own data folders, or 0 if it was never opened."""
-    times = [os.stat(d).st_mtime for base in dirs if os.path.isdir(base)
-             for d in [base, *glob.glob(os.path.join(base, "*"))] if os.path.isdir(d)]
-    return max(times, default=0)
+def _last_used(base, depth=5):
+    """Newest file or folder change inside an app's own data folder, or 0 if it was never opened.
+    The folder's own date is skipped: snapd changes it on every update and when old versions are removed."""
+    best = 0
+    for root, dirs, files in os.walk(base):
+        if root[len(base):].count(os.sep) >= depth:
+            dirs[:] = []
+        for n in dirs + files:
+            try:
+                best = max(best, os.lstat(os.path.join(root, n)).st_mtime)
+            except OSError:
+                pass
+    return best
 
 
 def _app_item(iid, title, kind, size, last, cmd, hint, apps=()):
-    old = not last or time.time() - last > 90 * DAY
-    when = "Never opened" if not last else f"Last opened {time_ago(last)}"
+    """last: time of last use, 0 = never opened, None = can't tell (classic snaps keep data outside ~/snap)."""
+    old = last is not None and (not last or time.time() - last > 90 * DAY)
+    when = "Last use unknown" if last is None else "Never opened" if not last else f"Last opened {time_ago(last)}"
     return Item(iid, "apps", title, f"{kind} · {when}", CAUTION if old else REVIEW, size=size, cmd=cmd,
                 apps=apps, hint=hint)
 
@@ -533,15 +542,16 @@ def scan_apps():
         if len(f) < 6 or SNAP_KEEP.match(f[0]) or {"base", "snapd", "core"} & set(f[-1].split(",")):
             continue
         size = sum(os.path.getsize(p) for p in glob.glob(f"/var/lib/snapd/snaps/{f[0]}_*.snap"))
+        classic = "classic" in f[-1].split(",")
         items.append(_app_item(f"snap:{f[0]}", f[0], f"Snap {f[1]}", size,
-                               _last_used([os.path.join(HOME, "snap", f[0])]), ["pkexec", "snap", "remove", f[0]],
+                               None if classic else _last_used(os.path.join(HOME, "snap", f[0])), ["pkexec", "snap", "remove", f[0]],
                                "Reinstall from App Center. Your settings are kept as a snapshot for 31 days", (f[0],)))
     r = run(["flatpak", "list", "--app", "--columns=application,name,size,installation"]) if shutil.which("flatpak") else None
     for line in (r.stdout.splitlines() if r and not r.returncode else []):
         f = line.split("\t")
         if len(f) == 4:
             items.append(_app_item(f"flatpak:{f[0]}", f[1] or f[0], "Flatpak", _flatpak_size(f[2]),
-                                   _last_used([os.path.join(HOME, ".var/app", f[0])]),
+                                   _last_used(os.path.join(HOME, ".var/app", f[0])),
                                    ["flatpak", "uninstall", "-y", "--noninteractive", f"--{f[3]}", f[0]],
                                    "Reinstall from App Center or Flathub. Your settings in ~/.var/app stay"))
     items.sort(key=lambda it: -it.size)
@@ -623,9 +633,28 @@ def set_autostart(entry, on, user_dir=None):
 TRASH_DIR = os.path.join(HOME, ".local/share/Trash")
 
 
+def trash_dirs():
+    """[(trash folder, folder its relative paths start from)]: your home Trash, plus the .Trash-UID folders
+    that other drives use for files trashed there (freedesktop Trash spec)."""
+    out, uid = [(TRASH_DIR, HOME)], os.getuid()
+    for line in _read("/proc/mounts").splitlines():
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        mnt = re.sub(r"\\(\d{3})", lambda m: chr(int(m.group(1), 8)), parts[1])
+        for t in (os.path.join(mnt, f".Trash-{uid}"), os.path.join(mnt, ".Trash", str(uid))):
+            if os.path.isdir(os.path.join(t, "info")) and t not in (d for d, _ in out):
+                out.append((t, mnt))
+    return out
+
+
 def trash_items(trash=None):
-    """Items in your Trash, newest first: [{name, orig, deleted, size, file, info}]."""
-    trash = trash or TRASH_DIR
+    """Items in every Trash, newest first: [{name, orig, deleted, file, info}]. trash: one folder (for tests)."""
+    return sorted((e for t, top in ([(trash, HOME)] if trash else trash_dirs()) for e in _trash_folder(t, top)),
+                  key=lambda e: -e["deleted"])
+
+
+def _trash_folder(trash, top):
     out = []
     for info in glob.glob(os.path.join(trash, "info", "*.trashinfo")):
         k = {}
@@ -645,9 +674,9 @@ def trash_items(trash=None):
         except ValueError:
             when = 0
         orig = urllib.parse.unquote(k["Path"])
-        out.append({"name": os.path.basename(orig), "orig": orig if orig.startswith("/") else os.path.join(HOME, orig),
+        out.append({"name": os.path.basename(orig), "orig": orig if orig.startswith("/") else os.path.join(top, orig),
                     "deleted": when, "file": f, "info": info})
-    return sorted(out, key=lambda e: -e["deleted"])
+    return out
 
 
 def restore(entry):
@@ -656,7 +685,7 @@ def restore(entry):
         return "Something else is already in its old place"
     try:
         os.makedirs(os.path.dirname(entry["orig"]), exist_ok=True)
-        os.rename(entry["file"], entry["orig"])
+        shutil.move(entry["file"], entry["orig"])   # a plain rename fails when the Trash is on another drive
         os.remove(entry["info"])
     except OSError as e:
         return e.strerror or "Couldn't restore"
@@ -856,6 +885,23 @@ def clean(items, mode="trash", dry=False, progress=lambda i, n, it: None):
     """mode: 'trash' or 'delete'. Commands always run. Returns [(item, ok, message)]."""
     results = []
     removing = {it.path for it in items if it.path}
+    snaps = [it for it in items if it.cmd and it.cmd[:3] == ["pkexec", "snap", "remove"] and len(it.cmd) == 4]
+    if len(snaps) > 1:   # one "snap remove a b c" asks for the password once instead of once per app
+        items = [it for it in items if it not in snaps]
+        if dry:
+            results += [(it, True, "Would run") for it in snaps]
+        else:
+            progress(0, len(items) + 1, snaps[0])
+            try:
+                r = subprocess.run(["pkexec", "snap", "remove", *(it.cmd[3] for it in snaps)],
+                                   capture_output=True, text=True, timeout=1800)
+                err = ((r.stderr or r.stdout).strip().splitlines() or [f"Exited with code {r.returncode} (cancelled?)"])[-1]
+            except (OSError, subprocess.TimeoutExpired) as e:
+                err = str(e)
+            for it in snaps:   # check each one: snapd may remove some and fail on others
+                gone = not glob.glob(f"/var/lib/snapd/snaps/{it.cmd[3]}_*.snap")
+                results.append((it, gone, "Done" if gone else err))
+                log("RUN" if gone else "FAILED", it, "" if gone else err)
     for i, it in enumerate(items):
         progress(i, len(items), it)
         why = verify(it)
@@ -994,4 +1040,28 @@ if __name__ == "__main__":
     assert si["mem_total"] > 0 and si["cores"] >= 1 and si["disks"], si
     assert _docker_size("1.234GB (50%)") == 1_234_000_000 and _docker_size("0B") == 0
     assert fmt_size(6_990_000_000) == "7.0 GB" and fmt_size(512) == "512 bytes"
+    with tempfile.TemporaryDirectory() as d:   # last use ignores the folder's own date, and looks inside
+        base = os.path.join(d, "app")
+        os.makedirs(os.path.join(base, "12", ".config", "app"))
+        assert _last_used(os.path.join(d, "none")) == 0
+        for root, dirs, files in os.walk(base):
+            for n in dirs:
+                os.utime(os.path.join(root, n), (1000, 1000))
+        assert _last_used(base) == 1000, _last_used(base)
+    assert "Last use unknown" in _app_item("x", "x", "Snap 1", 1, None, [], "").subtitle
+    with tempfile.TemporaryDirectory() as d:   # a drive's .Trash-UID folder stores paths relative to the drive
+        t = os.path.join(d, ".Trash-1000")
+        os.makedirs(os.path.join(t, "info")); os.makedirs(os.path.join(t, "files"))
+        open(os.path.join(t, "files", "a.txt"), "w").close()
+        with open(os.path.join(t, "info", "a.txt.trashinfo"), "w") as f:
+            f.write("[Trash Info]\nPath=work/a%20b.txt\nDeletionDate=2026-12-01T10:00:00\n")
+        (e,) = _trash_folder(t, d)
+        assert e["orig"] == os.path.join(d, "work/a b.txt") and restore(e) is None and os.path.exists(e["orig"])
+    calls, real_run, real_log = [], subprocess.run, log
+    subprocess.run = lambda cmd, **k: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")
+    globals()["log"] = lambda *a: None
+    two = [Item(f"snap:{n}", "apps", n, "", CAUTION, cmd=["pkexec", "snap", "remove", n]) for n in ("cf-test-a", "cf-test-b")]
+    assert all(ok for _, ok, _ in clean(two)) and calls == [["pkexec", "snap", "remove", "cf-test-a", "cf-test-b"]]
+    subprocess.run = real_run
+    globals()["log"] = real_log
     print("engine self-check ok")
